@@ -48,4 +48,4 @@ The binary cache check only decides which derivations' build inputs to export. I
 - If the flake's own packages are in a configured binary cache, for example a team cache, the export treats them as cached and does not export their inputs. Use `-build-inputs all` in that case.
 - Caches that are not served over HTTP or HTTPS, and lookups that fail, are treated as uncached. The export then includes more than it needs, rather than less.
 - The export needs network access to the binary caches, which it already needs to realise the build inputs.
-- The export requires Nix 2.18 or later. Nix 2.13 does not have `nix derivation show`, and Nix versions more than 12 months old are not supported.
+- The export requires Nix 2.30 or later. flakegap supports the Nix versions released in the last 18 months, and the Nix versions in supported NixOS releases. Nix 2.30 was released in July 2025, and NixOS 26.05 contains Nix 2.34.

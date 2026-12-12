@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package export
+package archiveexporter
 
 import "errors"
 

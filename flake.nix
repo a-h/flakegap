@@ -13,6 +13,8 @@
       url = "github:a-h/version/0.0.12";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Depot is the binary cache used by the test-depot task.
+    depot.url = "github:a-h/depot/0.0.93";
   };
 
   outputs =
@@ -22,6 +24,7 @@
       gitignore,
       xc,
       version,
+      depot,
     }:
     let
       allSystems = [
@@ -42,6 +45,7 @@
                 (self: super: {
                   xc = xc.packages.${system}.xc;
                   version = version.packages.${system}.default;
+                  depot = depot.packages.${system}.default;
                 })
               ];
             };
@@ -144,12 +148,15 @@
       # Development tools used.
       devTools = pkgs: [
         pkgs.crane
+        pkgs.depot
         pkgs.docker
         pkgs.gh
         pkgs.git
         pkgs.go
+        pkgs.jq
         pkgs.nix
         pkgs.nixVersions.nix_2_28
+        pkgs.process-compose
         pkgs.version
         pkgs.wget
         pkgs.xc

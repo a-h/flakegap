@@ -10,3 +10,5 @@ coverage.out
 .DS_Store
 # Ignore npm and PyPip package exports.
 packages
+# Ignore the data of the services started by process-compose.
+.services

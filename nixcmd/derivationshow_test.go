@@ -87,11 +87,6 @@ func TestParseDerivations(t *testing.T) {
 			file:     "nix-2.28.8.json",
 			expected: earlierFormat,
 		},
-		{
-			name:     "the format of Nix 2.18 can be parsed",
-			file:     "nix-2.18.8.json",
-			expected: earlierFormat,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

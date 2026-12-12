@@ -14,7 +14,8 @@ func FlakeArchive(stdout, stderr io.Writer, codeDir, targetStore string) (err er
 
 	// Inside the Docker container, the export is hard coded to /nix-export/nix-store/
 	// So, the targetStore would be file:///nix-export/nix-store/
-	cmd := exec.Command(nixPath, "flake", "archive", "--to", targetStore)
+	// See CopyTo for why lookups in the target store are not cached.
+	cmd := exec.Command(nixPath, "flake", "archive", "--option", "narinfo-cache-positive-ttl", "0", "--to", targetStore)
 	cmd.Dir = codeDir
 
 	w, closer := ErrorBuffer(stdout, stderr)

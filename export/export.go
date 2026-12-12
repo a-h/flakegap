@@ -6,20 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/a-h/flakegap/archive"
+	"github.com/a-h/flakegap/export/internal/archiveexporter"
 	"github.com/a-h/flakegap/export/internal/binarycache"
+	"github.com/a-h/flakegap/export/internal/binarycacheexporter"
 	"github.com/a-h/flakegap/export/internal/buildinputs"
+	"github.com/a-h/flakegap/export/internal/nixinstaller"
 	"github.com/a-h/flakegap/export/internal/source"
 	"github.com/a-h/flakegap/nixcmd"
-	"github.com/dustin/go-humanize"
-	"github.com/nix-community/go-nix/pkg/narinfo"
 )
 
 type Args struct {
@@ -50,11 +48,25 @@ type Args struct {
 	Clean bool
 	// BuildInputs selects the build inputs to export, either BuildInputsUncached or BuildInputsAll.
 	BuildInputs string
+	// TargetStore is the Nix store URL to export to, e.g. https://nexus.example.com/repository/nix. When empty, the
+	// export is written to a tarball at ExportFileName.
+	TargetStore string
+	// ManifestURL is the URL to upload the manifest of an export to a remote store to, with an HTTP PUT request.
+	ManifestURL string
+	// SigningKey is the path to a Nix secret key file to sign the exported store paths with.
+	SigningKey string
+	// ExportTools adds flakegap and the Nix installer for the target system to the export.
+	ExportTools bool
+	// FlakegapRef is the flake reference of the flakegap flake to build for the target system, e.g.
+	// github:a-h/flakegap/v0.0.111.
+	FlakegapRef string
+	// NixVersion is the version of the Nix installer to add to the export, e.g. 2.36.0.
+	NixVersion string
 	// Help shows usage and quits.
 	Help bool
 }
 
-func (a Args) Validate() error {
+func (a Args) Validate() (err error) {
 	var errs []error
 	if a.Code == "" {
 		errs = append(errs, fmt.Errorf("source-path is required"))
@@ -70,6 +82,24 @@ func (a Args) Validate() error {
 	}
 	if a.BuildInputs != BuildInputsUncached && a.BuildInputs != BuildInputsAll {
 		errs = append(errs, fmt.Errorf("build-inputs must be %q or %q, got %q", BuildInputsUncached, BuildInputsAll, a.BuildInputs))
+	}
+	if a.ExportTools && a.FlakegapRef == "" {
+		errs = append(errs, fmt.Errorf("flakegap-ref is required when export-tools is true"))
+	}
+	if a.ExportTools && a.NixVersion == "" {
+		errs = append(errs, fmt.Errorf("nix-version is required when export-tools is true"))
+	}
+	targetStore, err := url.Parse(a.TargetStore)
+	if err != nil {
+		return errors.Join(append(errs, fmt.Errorf("invalid target-store: %w", err))...)
+	}
+	if a.TargetStore != "" && targetStore.Scheme != "file" {
+		if a.ManifestURL == "" {
+			errs = append(errs, fmt.Errorf("manifest-url is required when target-store is not a file:// store"))
+		}
+		if !a.ExportNix {
+			errs = append(errs, fmt.Errorf("export-nix must be true when target-store is not a file:// store"))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -96,6 +126,11 @@ func getWorkingDir(log *slog.Logger, args Args) (string, error) {
 	h := sha256.Sum256([]byte(abs))
 	name := fmt.Sprintf("flakegap-%s-%x", filepath.Base(abs), h[:4])
 	return filepath.Join(resolveBaseDir(log, args.TemporaryPath), name), nil
+}
+
+// exporter writes the export to its destination, after the store paths have been copied to the target store.
+type exporter interface {
+	Export(ctx context.Context) error
 }
 
 // sourceCopier copies the flake source code into the export.
@@ -131,9 +166,18 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 		return fmt.Errorf("failed to create working directory: %w", err)
 	}
 	log.Info("Working directory", slog.String("path", nixExportPath))
+	store, err := newTargetStore(args.TargetStore, filepath.Join(nixExportPath, "nix-store"), args.SigningKey)
+	if err != nil {
+		return err
+	}
+	config, err := nixcmd.GetConfig(os.Stdout, os.Stderr)
+	if err != nil {
+		return fmt.Errorf("failed to get Nix configuration: %w", err)
+	}
 
-	log.Info("Exporting Nix closures")
-	if err := exportNix(ctx, log, args, nixExportPath); err != nil {
+	log.Info("Exporting Nix closures", slog.String("target", store.URL))
+	refs, err := exportNix(ctx, log, args, nixExportPath, store, config)
+	if err != nil {
 		return fmt.Errorf("failed to export Nix closures: %w", err)
 	}
 
@@ -146,17 +190,31 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 		return fmt.Errorf("failed to copy source code: %w", err)
 	}
 
-	log.Info("Collecting store paths")
-	if err = writeManifest(ctx, nixExportPath); err != nil {
-		return fmt.Errorf("failed to get store paths: %w", err)
+	// flakegap and the Nix installer are written to the working directory, so a tarball export includes them.
+	var flakegapStorePath string
+	var setupFiles []string
+	if args.ExportTools {
+		system := args.Architecture + "-" + args.Platform
+		var flakegapBinaryPath string
+		flakegapStorePath, flakegapBinaryPath, err = buildFlakegap(log, args.FlakegapRef, system, nixExportPath)
+		if err != nil {
+			return err
+		}
+		installerPath, err := nixinstaller.NewDownloader(log).Download(ctx, args.NixVersion, system, nixExportPath)
+		if err != nil {
+			return fmt.Errorf("failed to download the Nix installer: %w", err)
+		}
+		setupFiles = []string{flakegapBinaryPath, installerPath}
 	}
 
-	warnIfInsufficientDiskSpace(log, nixExportPath, args.ExportFileName)
-
-	log.Info("Archiving output")
-	size, err := archive.Archive(ctx, nixExportPath, args.ExportFileName)
-	if err != nil {
-		return fmt.Errorf("failed to archive: %w", err)
+	// A file:// store is archived into a tarball. Any other store is a remote binary cache that already contains the
+	// store paths, and only needs the source code, flakegap, and the manifest.
+	var selectedExporter exporter = archiveexporter.New(log, args.Code, nixExportPath, refs, args.ExportFileName)
+	if !store.IsLocal {
+		selectedExporter = binarycacheexporter.New(log, args.Code, srcOutputDir, refs, flakegapStorePath, setupFiles, store.URL, args.ManifestURL, args.SigningKey, config.NetrcFile)
+	}
+	if err = selectedExporter.Export(ctx); err != nil {
+		return err
 	}
 
 	log.Info("Cleaning up working directory", slog.String("path", nixExportPath))
@@ -164,15 +222,15 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 		return fmt.Errorf("failed to clean up working directory: %w", err)
 	}
 
-	log.Info("Complete", slog.String("uncompressedSize", humanize.Bytes(uint64(size))))
+	log.Info("Complete")
 
 	return nil
 }
 
-func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath string) (err error) {
+func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath string, store targetStore, config nixcmd.Config) (refs []string, err error) {
 	if !args.ExportNix {
 		log.Info("Skipping Nix export")
-		return nil
+		return nil, nil
 	}
 	// export NIXPKGS_COMMIT=`jq -r '.nodes.[.nodes.[.root].inputs.nixpkgs].locked | "\(.type):\(.owner)/\(.repo)/\(.rev)"' flake.lock`
 	// nix copy --to file://$PWD/export "$NIXPKGS_COMMIT#legacyPackages.x86_64-linux.bashInteractive"
@@ -189,32 +247,22 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 	// # Copy the flake inputs to the store.
 	// nix flake archive --to file://$PWD/export
 
-	// The file:// store defaults to single-threaded xz compression, which takes hours for large closures.
-	targetStore := (&url.URL{
-		Scheme: "file",
-		Path:   filepath.Join(nixExportPath, "nix-store"),
-		RawQuery: url.Values{
-			"compression":          []string{"zstd"},
-			"parallel-compression": []string{"true"},
-		}.Encode(),
-	}).String()
-
 	var selector buildinputs.Selector
 	if args.BuildInputs == BuildInputsUncached {
-		substituters, err := nixcmd.GetSubstituters(os.Stdout, os.Stderr)
+		substituters, err := store.ExcludeFromSubstituters(config.Substituters)
 		if err != nil {
-			return fmt.Errorf("failed to get substituters: %w", err)
+			return nil, err
 		}
 		log.Info("Checking binary caches to select build inputs", slog.Any("substituters", substituters))
 		selector = buildinputs.NewSelector(binarycache.NewClient(log, substituters))
 	}
-	copier := newClosureCopier(log, args.Code, targetStore, args.BuildInputs, selector)
+	copier := newClosureCopier(log, args.Code, store.URL, args.BuildInputs, selector)
 
 	drvs := args.Outputs
 	if len(drvs) == 0 {
 		op, err := nixcmd.FlakeShow(os.Stdout, os.Stderr, args.Code)
 		if err != nil {
-			return fmt.Errorf("failed to gather nix outputs: %w", err)
+			return nil, fmt.Errorf("failed to gather nix outputs: %w", err)
 		}
 		drvs = op.Derivations(args.Architecture, args.Platform)
 	}
@@ -227,37 +275,37 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 
 	f, err := os.Open(filepath.Join(args.Code, "flake.lock"))
 	if err != nil {
-		return fmt.Errorf("failed to open flake.lock: %w", err)
+		return nil, fmt.Errorf("failed to open flake.lock: %w", err)
 	}
 	defer f.Close()
 	// export NIXPKGS_COMMIT=`jq -r '.nodes.[.nodes.[.root].inputs.nixpkgs].locked | "\(.type):\(.owner)/\(.repo)/\(.rev)"' flake.lock`
 	// nix copy --to file://$PWD/export "$NIXPKGS_COMMIT#legacyPackages.x86_64-linux.bashInteractive"
 	nixpkgsRef, err := nixcmd.GetNixpkgsReference(f)
 	if err != nil {
-		return fmt.Errorf("failed to get nixpkgs reference: %w", err)
+		return nil, fmt.Errorf("failed to get nixpkgs reference: %w", err)
 	}
 	suffixes := []string{
 		fmt.Sprintf("#legacyPackages.%s-%s.bashInteractive", args.Architecture, args.Platform), // Required for nix develop.
 	}
 	for _, suffix := range suffixes {
 		nixpkgsRefWithSuffix := nixpkgsRef + suffix
-		log.Info("Copying nixpkgs to target", slog.String("target", targetStore), slog.String("ref", nixpkgsRefWithSuffix))
+		log.Info("Copying nixpkgs to target", slog.String("target", store.URL), slog.String("ref", nixpkgsRefWithSuffix))
 		realisedPathCount, err := copier.Copy(ctx, nixpkgsRefWithSuffix)
 		if err != nil {
-			return fmt.Errorf("failed to copy nixpkgs to %q: %w", targetStore, err)
+			return nil, fmt.Errorf("failed to copy nixpkgs to %q: %w", store.URL, err)
 		}
-		log.Info("Copied nixpkgs to target", slog.String("target", targetStore), slog.String("ref", nixpkgsRefWithSuffix), slog.Int("realisedPaths", realisedPathCount))
+		log.Info("Copied nixpkgs to target", slog.String("target", store.URL), slog.String("ref", nixpkgsRefWithSuffix), slog.Int("realisedPaths", realisedPathCount))
 	}
 
 	completedDir := filepath.Join(nixExportPath, "completed")
 	if err = os.MkdirAll(completedDir, 0755); err != nil {
-		return fmt.Errorf("failed to create completed directory: %w", err)
+		return nil, fmt.Errorf("failed to create completed directory: %w", err)
 	}
 
 	for i, ref := range drvs {
 		if ctx.Err() != nil {
 			log.Warn("Context cancelled, skipping build", slog.String("ref", ref))
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		markerFile := filepath.Join(completedDir, computeMarkerFileName(ref))
 		if _, err = os.Stat(markerFile); err == nil {
@@ -268,85 +316,70 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 		// nix build <ref>
 		if err = nixcmd.Build(os.Stdout, os.Stderr, args.Code, ref); err != nil {
 			log.Error("failed to build", slog.Any("error", err))
-			return fmt.Errorf("failed to build %q: %w", ref, err)
+			return nil, fmt.Errorf("failed to build %q: %w", ref, err)
 		}
 		// nix copy --to file://$PWD/export .#packages.x86_64-linux.default
 		// nix copy --derivation --to file://$PWD/export .#packages.x86_64-linux.default
 		// nix copy --to file://$PWD/nix-export/nix-store `nix-store --realise $(nix path-info --recursive --derivation .#)`
-		log.Info("Copying Nix closures to target", slog.String("ref", ref), slog.String("target", targetStore))
+		log.Info("Copying Nix closures to target", slog.String("ref", ref), slog.String("target", store.URL))
 		realisedPathCount, err := copier.Copy(ctx, ref)
 		if err != nil {
-			return fmt.Errorf("failed to copy %q to %q: %w", ref, targetStore, err)
+			return nil, fmt.Errorf("failed to copy %q to %q: %w", ref, store.URL, err)
 		}
 		log.Info("Copied Nix closures to target", slog.String("ref", ref), slog.Int("realisedPaths", realisedPathCount))
-		targetDirParts := strings.Split(strings.TrimPrefix(ref, ".#"), ".")
-		target := filepath.Join(append([]string{nixExportPath, "outputs"}, targetDirParts...)...)
-		if err = os.MkdirAll(target, 0755); err != nil {
-			return fmt.Errorf("failed to create outputs directory %q: %w", target, err)
-		}
-		srcResultPath := filepath.Join(args.Code, "result")
-		evaluatedPath, err := filepath.EvalSymlinks(srcResultPath)
-		if err != nil {
-			return fmt.Errorf("failed to evaluate symlinks for %q: %w", srcResultPath, err)
-		}
-		fi, err := os.Stat(evaluatedPath)
-		if err != nil {
-			return fmt.Errorf("failed to stat evaluated result path %q: %w", evaluatedPath, err)
-		}
-		if !fi.IsDir() {
-			target = filepath.Join(target, "result")
-		}
-		log.Info("Copying build outputs to target", slog.String("ref", ref), slog.String("target", target))
-		if err = copyOutput(srcResultPath, evaluatedPath, target, fi); err != nil {
-			return fmt.Errorf("failed to copy output %q to %q: %w", srcResultPath, target, err)
-		}
 		if err = os.WriteFile(markerFile, nil, 0644); err != nil {
-			return fmt.Errorf("failed to write completion marker for %q: %w", ref, err)
+			return nil, fmt.Errorf("failed to write completion marker for %q: %w", ref, err)
 		}
 		log.Info("Completed operation", slog.String("ref", ref), slog.Int("item", i+1), slog.Int("total", len(drvs)))
 	}
 
 	if ctx.Err() != nil {
 		log.Warn("Context cancelled, skipping flake archive")
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 
 	log.Info("Copying flake archive to output")
 	// nix flake archive --to file:///nix-export/nix-store/
-	if err := nixcmd.FlakeArchive(os.Stdout, os.Stderr, args.Code, targetStore); err != nil {
+	if err := nixcmd.FlakeArchive(os.Stdout, os.Stderr, args.Code, store.URL); err != nil {
 		log.Error("failed to archive flake", slog.Any("error", err))
-		return fmt.Errorf("failed to archive flake: %w", err)
+		return nil, fmt.Errorf("failed to archive flake: %w", err)
 	}
 	// End of the manually exported code.
-	return nil
+	return drvs, nil
 }
 
-func copyOutput(srcPath, evaluatedPath, target string, fi os.FileInfo) error {
-	if !fi.IsDir() {
-		return copyFile(evaluatedPath, target)
-	}
-	return os.CopyFS(target, os.DirFS(srcPath))
-}
-
-func copyFile(src, dst string) (err error) {
-	info, err := os.Stat(src)
+// buildFlakegap builds the default package of the flakegap flake at ref for system, and copies the flakegap binary
+// to dir as flakegap-<system>.
+func buildFlakegap(log *slog.Logger, ref, system, dir string) (storePath, binaryPath string, err error) {
+	packageRef := fmt.Sprintf("%s#packages.%s.default", ref, system)
+	log.Info("Building flakegap", slog.String("ref", packageRef))
+	// nix build --no-link --print-out-paths github:a-h/flakegap/v0.0.111#packages.x86_64-linux.default
+	paths, err := nixcmd.BuildWithoutLink(os.Stdout, os.Stderr, packageRef)
 	if err != nil {
-		return err
+		return "", "", fmt.Errorf("failed to build flakegap: %w", err)
 	}
+	if len(paths) != 1 {
+		return "", "", fmt.Errorf("expected one output path for %q, got %d", packageRef, len(paths))
+	}
+	binaryPath = filepath.Join(dir, "flakegap-"+system)
+	if err = copyExecutable(filepath.Join(paths[0], "bin", "flakegap"), binaryPath); err != nil {
+		return "", "", fmt.Errorf("failed to copy flakegap: %w", err)
+	}
+	return paths[0], binaryPath, nil
+}
+
+func copyExecutable(src, dst string) (err error) {
 	r, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	w, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode()&0777)
+	w, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		closeErr := w.Close()
-		if err == nil {
-			err = closeErr
-		}
+		err = errors.Join(err, w.Close())
 	}()
 	_, err = io.Copy(w, r)
 	return err
@@ -356,85 +389,4 @@ func copyFile(src, dst string) (err error) {
 func computeMarkerFileName(ref string) string {
 	h := sha256.Sum256([]byte(ref))
 	return fmt.Sprintf("%x", h)
-}
-
-func warnIfInsufficientDiskSpace(log *slog.Logger, srcPath, outputPath string) {
-	srcSize, err := dirSize(srcPath)
-	if err != nil {
-		log.Warn("Failed to measure working directory size", slog.Any("error", err))
-		return
-	}
-	available, err := availableBytes(filepath.Dir(outputPath))
-	if errors.Is(err, errors.ErrUnsupported) {
-		return
-	}
-	if err != nil {
-		log.Warn("Failed to check available disk space", slog.Any("error", err))
-		return
-	}
-	log.Info("Disk space",
-		slog.String("workingDirectorySize", humanize.Bytes(uint64(srcSize))),
-		slog.String("availableOnOutputFilesystem", humanize.Bytes(available)),
-	)
-	if available < uint64(srcSize) {
-		log.Warn("Disk space may be insufficient for archiving",
-			slog.String("workingDirectorySize", humanize.Bytes(uint64(srcSize))),
-			slog.String("available", humanize.Bytes(available)),
-			slog.String("suggestion", "use --export-filename to write to a larger filesystem, or --temporary-path to relocate the working directory"),
-		)
-	}
-}
-
-func dirSize(path string) (size int64, err error) {
-	err = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		size += info.Size()
-		return nil
-	})
-	return size, err
-}
-
-func writeManifest(ctx context.Context, nixExportPath string) (err error) {
-	exportManifestFileName := filepath.Join(nixExportPath, "nix-export.txt")
-	w, err := os.Create(exportManifestFileName)
-	if err != nil {
-		return fmt.Errorf("failed to create manifest file: %w", err)
-	}
-	defer w.Close()
-
-	return filepath.WalkDir(nixExportPath, func(path string, d os.DirEntry, err error) error {
-		if cancel := ctx.Err(); cancel != nil {
-			return cancel
-		}
-		if err != nil {
-			return err
-		}
-
-		if filepath.Ext(path) != ".narinfo" || d.IsDir() {
-			return nil
-		}
-
-		r, err := os.Open(path)
-		if err != nil {
-			return fmt.Errorf("failed to open %q: %w", path, err)
-		}
-		defer r.Close()
-		ni, err := narinfo.Parse(r)
-		if err != nil {
-			return fmt.Errorf("failed to parse narinfo %q: %w", path, err)
-		}
-		if _, err = fmt.Fprintf(w, "%s\n", ni.StorePath); err != nil {
-			return fmt.Errorf("failed to write store path %q: %w", ni.StorePath, err)
-		}
-		return nil
-	})
 }

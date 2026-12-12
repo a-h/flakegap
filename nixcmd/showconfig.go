@@ -5,39 +5,55 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 )
 
-// GetSubstituters returns the URLs of the binary caches that Nix is configured to substitute from.
-func GetSubstituters(stdout, stderr io.Writer) (urls []string, err error) {
+// Config is the subset of the Nix configuration that flakegap reads.
+type Config struct {
+	// Substituters is the URLs of the binary caches that Nix is configured to substitute from.
+	Substituters []string
+	// NetrcFile is the path to the netrc file that Nix reads HTTP credentials from.
+	NetrcFile string
+}
+
+// GetConfig returns the Nix configuration.
+func GetConfig(stdout, stderr io.Writer) (config Config, err error) {
 	nixPath, err := exec.LookPath("nix")
 	if err != nil {
-		return nil, fmt.Errorf("failed to find nix on path: %w", err)
+		return config, fmt.Errorf("failed to find nix on path: %w", err)
 	}
 
-	// Nix 2.18 does not have `nix config show`, and Nix 2.35 still supports `nix show-config`.
 	var out bytes.Buffer
-	cmd := exec.Command(nixPath, "show-config", "--json")
-	cmd.Env = getEnv()
+	cmd := exec.Command(nixPath, "config", "show", "--json")
+	// Keep the environment, so that settings in NIX_CONFIG are read in the same way as by the nix copy commands,
+	// which also keep it.
+	cmd.Env = append(os.Environ(), getEnv()...)
 	w, closer := ErrorBuffer(stdout, stderr)
 	cmd.Stdout = &out
 	cmd.Stderr = w
 	if err = closer(cmd.Run()); err != nil {
-		return nil, fmt.Errorf("failed to run nix show-config: %w", err)
+		return config, fmt.Errorf("failed to run nix config show: %w", err)
 	}
-	return parseSubstituters(&out)
+	return parseConfig(&out)
 }
 
 type showConfigJSON struct {
 	Substituters struct {
 		Value []string `json:"value"`
 	} `json:"substituters"`
+	NetrcFile struct {
+		Value string `json:"value"`
+	} `json:"netrc-file"`
 }
 
-func parseSubstituters(r io.Reader) (urls []string, err error) {
-	var config showConfigJSON
-	if err = json.NewDecoder(r).Decode(&config); err != nil {
-		return nil, fmt.Errorf("failed to decode nix show-config output: %w", err)
+func parseConfig(r io.Reader) (config Config, err error) {
+	var sc showConfigJSON
+	if err = json.NewDecoder(r).Decode(&sc); err != nil {
+		return config, fmt.Errorf("failed to decode nix config show output: %w", err)
 	}
-	return config.Substituters.Value, nil
+	return Config{
+		Substituters: sc.Substituters.Value,
+		NetrcFile:    sc.NetrcFile.Value,
+	}, nil
 }

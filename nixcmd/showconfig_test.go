@@ -7,29 +7,33 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-func TestParseSubstituters(t *testing.T) {
+func TestParseConfig(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
-		expected []string
+		expected Config
 	}{
 		{
-			name: "substituters are read from nix show-config output",
+			name: "substituters and the netrc file are read from nix config show output",
 			input: `{
   "sandbox": {"aliases": [], "defaultValue": true, "description": "", "value": true},
-  "substituters": {"aliases": ["binary-caches"], "defaultValue": ["https://cache.nixos.org/"], "description": "", "value": ["https://cache.nixos.org/", "https://cache.flakehub.com/"]}
+  "substituters": {"aliases": ["binary-caches"], "defaultValue": ["https://cache.nixos.org/"], "description": "", "value": ["https://cache.nixos.org/", "https://cache.flakehub.com/"]},
+  "netrc-file": {"aliases": [], "defaultValue": "/etc/nix/netrc", "description": "", "value": "/etc/nix/netrc"}
 }`,
-			expected: []string{"https://cache.nixos.org/", "https://cache.flakehub.com/"},
+			expected: Config{
+				Substituters: []string{"https://cache.nixos.org/", "https://cache.flakehub.com/"},
+				NetrcFile:    "/etc/nix/netrc",
+			},
 		},
 		{
 			name:     "an empty substituter list can be read",
 			input:    `{"substituters": {"value": []}}`,
-			expected: []string{},
+			expected: Config{Substituters: []string{}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseSubstituters(strings.NewReader(tt.input))
+			got, err := parseConfig(strings.NewReader(tt.input))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

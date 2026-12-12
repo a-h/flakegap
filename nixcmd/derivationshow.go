@@ -84,7 +84,7 @@ func parseDerivations(r io.Reader) (pathToDerivation map[string]Derivation, err 
 		return nil, fmt.Errorf("failed to decode derivations: %w", err)
 	}
 
-	// Nix 2.18 to 2.31 write the derivations at the top level, keyed by absolute store path, with no version field.
+	// Nix 2.31 and earlier write the derivations at the top level, keyed by absolute store path, with no version field.
 	// Nix 2.35 writes {"derivations": {...}, "version": 4}, keyed by store path basename, with inputs.drvs in place
 	// of inputDrvs.
 	pathToJSON := top

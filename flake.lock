@@ -1,5 +1,28 @@
 {
   "nodes": {
+    "depot": {
+      "inputs": {
+        "gitignore": "gitignore",
+        "nixpkgs": "nixpkgs",
+        "templ": "templ",
+        "version": "version_2",
+        "xc": "xc"
+      },
+      "locked": {
+        "lastModified": 1797003270,
+        "narHash": "sha256-7IWQI2uUz1Whp4WjRvReH/PFaRUXX+Oebn+b1Y6xBFQ=",
+        "owner": "a-h",
+        "repo": "depot",
+        "rev": "84d218c5a03dc2c6ad574e2273389aac1b3325a1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "a-h",
+        "ref": "0.0.93",
+        "repo": "depot",
+        "type": "github"
+      }
+    },
     "flake-utils": {
       "inputs": {
         "systems": "systems"
@@ -18,7 +41,68 @@
         "type": "github"
       }
     },
+    "flake-utils_2": {
+      "inputs": {
+        "systems": "systems_2"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
     "gitignore": {
+      "inputs": {
+        "nixpkgs": [
+          "depot",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1762808025,
+        "narHash": "sha256-XmjITeZNMTQXGhhww6ed/Wacy2KzD6svioyCX7pkUu4=",
+        "owner": "hercules-ci",
+        "repo": "gitignore.nix",
+        "rev": "cb5e3fdca1de58ccbc3ef53de65bd372b48f567c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hercules-ci",
+        "repo": "gitignore.nix",
+        "type": "github"
+      }
+    },
+    "gitignore_2": {
+      "inputs": {
+        "nixpkgs": [
+          "depot",
+          "templ",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1762808025,
+        "narHash": "sha256-XmjITeZNMTQXGhhww6ed/Wacy2KzD6svioyCX7pkUu4=",
+        "owner": "hercules-ci",
+        "repo": "gitignore.nix",
+        "rev": "cb5e3fdca1de58ccbc3ef53de65bd372b48f567c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hercules-ci",
+        "repo": "gitignore.nix",
+        "type": "github"
+      }
+    },
+    "gitignore_3": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
@@ -40,6 +124,22 @@
     },
     "nixpkgs": {
       "locked": {
+        "lastModified": 1796759870,
+        "narHash": "sha256-VOpY2+ZkjM73wWLzA8h/wH6K6oCNd0xkPz/pTEQ4uPE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "4d32be5ef474bfdd57d7074c70e61e1f029b62af",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
         "lastModified": 1795370043,
         "narHash": "sha256-s/0jq8usZtLVOolYBwmyUmd3JsfAu7w3FU+a0dgMqSY=",
         "owner": "NixOS",
@@ -56,10 +156,11 @@
     },
     "root": {
       "inputs": {
-        "gitignore": "gitignore",
-        "nixpkgs": "nixpkgs",
-        "version": "version",
-        "xc": "xc"
+        "depot": "depot",
+        "gitignore": "gitignore_3",
+        "nixpkgs": "nixpkgs_2",
+        "version": "version_3",
+        "xc": "xc_2"
       }
     },
     "systems": {
@@ -77,7 +178,89 @@
         "type": "github"
       }
     },
+    "systems_2": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    },
+    "templ": {
+      "inputs": {
+        "gitignore": "gitignore_2",
+        "nixpkgs": [
+          "depot",
+          "nixpkgs"
+        ],
+        "version": "version"
+      },
+      "locked": {
+        "lastModified": 1794469778,
+        "narHash": "sha256-4ARBfwLD37FSCC3pgYWomsXRThl8NkHLte8awD0/Ddo=",
+        "owner": "a-h",
+        "repo": "templ",
+        "rev": "ef1c37563fe7795843f17f79cb1cf82820edfa1b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "a-h",
+        "ref": "v0.3.1118",
+        "repo": "templ",
+        "type": "github"
+      }
+    },
     "version": {
+      "inputs": {
+        "nixpkgs": [
+          "depot",
+          "templ",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1785656599,
+        "narHash": "sha256-8uEQBbupqXo3MH0Kufz544tVNnwM5Wfsp7m1sbF2Q0M=",
+        "owner": "a-h",
+        "repo": "version",
+        "rev": "913277d49bdedfcfb02abff1481155ec50000d4b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "a-h",
+        "repo": "version",
+        "type": "github"
+      }
+    },
+    "version_2": {
+      "inputs": {
+        "nixpkgs": [
+          "depot",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1794469223,
+        "narHash": "sha256-9uA8XvqkHrEp0r1eDBg7cjjdqKxrmSQgs/my2Q53nS0=",
+        "owner": "a-h",
+        "repo": "version",
+        "rev": "70066471901ea38d1571e35231d9b128bcc76d64",
+        "type": "github"
+      },
+      "original": {
+        "owner": "a-h",
+        "repo": "version",
+        "type": "github"
+      }
+    },
+    "version_3": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
@@ -101,6 +284,28 @@
     "xc": {
       "inputs": {
         "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "depot",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1789744291,
+        "narHash": "sha256-IaW6gLdcyk0Hc2vz2ZH4xikicv4xHNmVqvImRNX18pA=",
+        "owner": "joerdav",
+        "repo": "xc",
+        "rev": "3748e1c70a26fb1f71c62cd447dca19c100c0369",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joerdav",
+        "repo": "xc",
+        "type": "github"
+      }
+    },
+    "xc_2": {
+      "inputs": {
+        "flake-utils": "flake-utils_2",
         "nixpkgs": [
           "nixpkgs"
         ]

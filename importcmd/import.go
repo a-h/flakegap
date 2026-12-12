@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 
-	"github.com/a-h/flakegap/archive"
+	"github.com/a-h/flakegap/importcmd/internal/archiveimporter"
+	"github.com/a-h/flakegap/importcmd/internal/binarycacheimporter"
 	"github.com/a-h/flakegap/nixcmd"
 )
 
@@ -17,14 +17,33 @@ type Args struct {
 	ImportFileName string
 	// TemporaryPath to export the files to.
 	TemporaryPath string
+	// From is the URL of the binary cache that an export was uploaded to. When set, the import downloads the
+	// manifest at ManifestURL instead of extracting ImportFileName.
+	From string
+	// ManifestURL is the URL of the manifest uploaded by the export.
+	ManifestURL string
+	// CodePath is the directory to copy the flake's source code to in an import from a binary cache.
+	CodePath string
+	// NoCheckSigs accepts paths from the binary cache set by From that are not signed by a key in
+	// trusted-public-keys. It requires a trusted user.
+	NoCheckSigs bool
 	// Help shows usage and quits.
 	Help bool
 }
 
 func (a Args) Validate() error {
 	var errs []error
-	if a.ImportFileName == "" {
+	if a.From == "" && a.ImportFileName == "" {
 		errs = append(errs, fmt.Errorf("import-filename is required"))
+	}
+	if a.From != "" && a.ManifestURL == "" {
+		errs = append(errs, fmt.Errorf("manifest-url is required when from is set"))
+	}
+	if a.From != "" && a.CodePath == "" {
+		errs = append(errs, fmt.Errorf("code-path is required when from is set"))
+	}
+	if a.From == "" && a.NoCheckSigs {
+		errs = append(errs, fmt.Errorf("no-check-sigs requires from, because a tarball import does not check signatures"))
 	}
 	return errors.Join(errs...)
 }
@@ -40,34 +59,24 @@ func getTemporaryPath(log *slog.Logger, current string) (updated string) {
 	return ""
 }
 
+// importer copies an export to the local Nix store.
+type importer interface {
+	Import(ctx context.Context) error
+}
+
 func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
-	nixExportPath, err := os.MkdirTemp(getTemporaryPath(log, args.TemporaryPath), "flakegap")
-	if err != nil {
-		return fmt.Errorf("failed to create temp dir: %w", err)
-	}
-	defer os.RemoveAll(nixExportPath)
-
-	log.Info("Extracting archive", slog.String("import-filename", args.ImportFileName))
-	m, err := archive.Unarchive(ctx, log, args.ImportFileName, nixExportPath)
-	if err != nil {
-		return fmt.Errorf("failed to extract archive: %w", err)
-	}
-	log.Info("Extracted archive", slog.String("import-filename", args.ImportFileName), slog.Int("files-extracted", m.Files), slog.Int("dirs-extracted", m.Dirs))
-
-	// Check for presence of the nix-store directory in the extracted directory.
-	nixStorePath := filepath.Join(nixExportPath, "nix-store")
-	if _, err = os.Stat(nixStorePath); err != nil {
-		return fmt.Errorf("nix-store directory not found in extracted archive: %w", err)
+	if err = args.Validate(); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
 	}
 
-	sourceStore := fmt.Sprintf("file://%s", nixStorePath)
-	log.Info("Importing export to local Nix store", slog.String("nix-store", nixStorePath))
-
-	// nix copy --all --no-check-sigs --from file:///nix-export/nix-store/
-	// nix copy --all --derivation --no-check-sigs --from file:///nix-export/nix-store/
-	if err = nixcmd.CopyFromAll(log, os.Stdout, os.Stderr, "", sourceStore); err != nil {
-		return fmt.Errorf("failed to copy from /nix-export/nix-store: %w", err)
+	// An import is either from a tarball, or from the remote binary cache set by -from.
+	var selectedImporter importer = archiveimporter.New(log, args.ImportFileName, getTemporaryPath(log, args.TemporaryPath))
+	if args.From != "" {
+		config, err := nixcmd.GetConfig(os.Stdout, os.Stderr)
+		if err != nil {
+			return fmt.Errorf("failed to get Nix configuration: %w", err)
+		}
+		selectedImporter = binarycacheimporter.New(log, args.From, args.ManifestURL, args.CodePath, config.NetrcFile, !args.NoCheckSigs)
 	}
-
-	return nil
+	return selectedImporter.Import(ctx)
 }

@@ -1,0 +1,53 @@
+version: "0.5"
+
+# Binary cache servers for the test-depot and test-nexus tasks. Each run starts with empty servers.
+processes:
+  setup:
+    command: |
+      rm -rf .services
+      mkdir -p .services
+      nix key generate-secret --key-name flakegap-test-1 > .services/signing.key
+
+  depot:
+    command: depot serve --listen-addr 127.0.0.1:43408 --metrics-listen-addr 127.0.0.1:43409 --store-path .services/depot
+    depends_on:
+      setup:
+        condition: process_completed_successfully
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 43408
+        path: /nix/nix-cache-info
+
+  # nixpkgs contains Nexus 3.70.1, which is marked as insecure because of vulnerabilities fixed in Nexus 3.77 and
+  # 3.78. The nixpkgs package has not been updated since (https://github.com/NixOS/nixpkgs/issues/401210), so the
+  # container runs a current version.
+  # NEXUS_SECURITY_RANDOMPASSWORD=false sets the admin password to admin123, as in testproject/remote/netrc.
+  nexus:
+    command: docker run --rm --name flakegap-nexus --publish 127.0.0.1:48081:8081 --env NEXUS_SECURITY_RANDOMPASSWORD=false sonatype/nexus3:3.99.2
+    shutdown:
+      command: docker stop flakegap-nexus
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 48081
+        path: /service/rest/v1/status/writable
+      initial_delay_seconds: 10
+      period_seconds: 5
+      failure_threshold: 60
+
+  # Nexus refuses uploads until the Community Edition EULA at https://links.sonatype.com/products/nxrm/ce-eula is
+  # accepted, so the setup accepts it. The binary cache and the manifest are stored in raw hosted repositories, with
+  # strict content type validation turned off and redeploying allowed.
+  nexus-setup:
+    command: |
+      curl --silent --fail --netrc-file testproject/remote/netrc http://127.0.0.1:48081/service/rest/v1/system/eula \
+        | jq '.accepted = true' \
+        | curl --silent --fail --netrc-file testproject/remote/netrc --json @- http://127.0.0.1:48081/service/rest/v1/system/eula
+      for name in nix raw; do
+        jq --null-input --arg name "$$name" '{name: $$name, online: true, storage: {blobStoreName: "default", strictContentTypeValidation: false, writePolicy: "allow"}}' \
+          | curl --silent --fail --netrc-file testproject/remote/netrc --json @- http://127.0.0.1:48081/service/rest/v1/repositories/raw/hosted
+      done
+    depends_on:
+      nexus:
+        condition: process_healthy

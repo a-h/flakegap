@@ -30,7 +30,18 @@ Packages from nixpkgs, such as bash or Node.js, are exported as built packages. 
 
 Use `-build-inputs all` to also export everything used to build every package, back to the bootstrap tools. This is needed to change nixpkgs packages on the target machine, for example with an overlay, or when a binary cache configured on the export machine holds your own derivations. The export is much larger and takes much longer to create.
 
-The export requires Nix 2.18 or later.
+The export requires Nix 2.30 or later.
+
+#### flakegap and the Nix installer
+
+The export also contains the tools needed to set up the target machine:
+
+- `flakegap-<system>`, e.g. `flakegap-x86_64-linux`: the flakegap binary for the target system, built from `github:a-h/flakegap/<version>`, where `<version>` is the version of the flakegap binary that runs the export. Set `-flakegap-ref` to build another version.
+- `nix-<version>-<system>.tar.xz`: the Nix installer for the target system, downloaded from releases.nixos.org and checked against its published SHA-256 checksum. Set `-nix-version` to change the version, 2.36.0 by default.
+
+Use `-export-tools=false` to leave them out.
+
+To install Nix on the target machine, extract the installer and run its `install` script, e.g. `tar -xJf nix-2.36.0-x86_64-linux.tar.xz && ./nix-2.36.0-x86_64-linux/install --daemon`.
 
 Import the `nix-export.tar.gz` file into the target environment along with the Flake code.
 
@@ -71,6 +82,101 @@ cd ./nix-export/code
 nix develop
 nix build
 ```
+
+### Export to a binary cache
+
+Instead of writing a tarball, the export can copy the store paths to a Nix binary cache served over HTTP, such as a [Nexus](https://help.sonatype.com/repomanager3/nexus-repository-administration/formats/raw-repositories) raw hosted repository or [Depot](https://github.com/a-h/depot). The repository's contents are then transferred across the airgap to a repository on the other side.
+
+Create a signing key once, and keep it. Use the same key for every export, because paths that are already in the binary cache are not uploaded or signed again.
+
+```bash
+nix key generate-secret --key-name example-1 > signing.key
+```
+
+```bash
+flakegap export \
+  -target-store https://nexus.example.com/repository/nix \
+  -manifest-url https://nexus.example.com/repository/raw/project.json \
+  -signing-key signing.key
+```
+
+The export:
+
+- Builds each flake output, and copies it, its runtime dependencies, and the build inputs needed to rebuild it, to the binary cache at `-target-store` with `nix copy`. Runtime dependencies are copied even if they are available from a public binary cache such as cache.nixos.org, so the airgapped machine does not need access to one. Any store URL supported by `nix copy` can be used. The paths are compressed with xz, using multiple threads. To change the compression, set the store parameters in the URL, e.g. `?compression=zstd`.
+- Copies the flake's inputs to the binary cache with `nix flake archive`.
+- Adds the flake's source code to the Nix store, and copies it to the binary cache. By default, the source code is a `git clone` of the repository, including the `.git` directory.
+- Signs each path with the key at `-signing-key`. Without `-signing-key`, flakegap does not sign the paths, and the import fails unless the binary cache server adds its own signature, as Depot does, or the import uses `-no-check-sigs`. See [Import from a binary cache](#import-from-a-binary-cache).
+- Copies flakegap for the target system to the binary cache.
+- Uploads the flakegap binary and the Nix installer next to the manifest with HTTP PUT requests, e.g. `https://nexus.example.com/repository/raw/flakegap-x86_64-linux` and `https://nexus.example.com/repository/raw/nix-2.36.0-x86_64-linux.tar.xz`, so that they can be downloaded on a machine without Nix. See [flakegap and the Nix installer](#flakegap-and-the-nix-installer).
+- Uploads a manifest to `-manifest-url` with an HTTP PUT request.
+
+A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, and the public key of the signing key:
+
+```json
+{
+  "source": "/nix/store/3kbrgablfs3p7h4fr8bx8yjjll2mm9ds-source",
+  "outputs": {
+    ".#packages.x86_64-linux.default": [
+      "/nix/store/jqp80knj8fyssnlydj6lr9jn244yw1wl-app"
+    ]
+  },
+  "flakegap": "/nix/store/<hash>-flakegap",
+  "publicKey": "example-1:<public key>"
+}
+```
+
+Each export replaces the manifest. To keep the manifest of each version of a project, use a different URL for each version, e.g. `https://nexus.example.com/repository/raw/project/v1.2.0.json`.
+
+Paths that are already in the binary cache are not uploaded again, so a second export only uploads the paths that changed.
+
+Credentials for the binary cache and the manifest URL are read from the netrc file in Nix's `netrc-file` setting, `/etc/nix/netrc` by default:
+
+```
+machine nexus.example.com
+  login example
+  password example
+```
+
+A Nexus raw hosted repository requires strict content type validation to be turned off, and a deployment policy that allows redeploying, because the manifest is replaced on each export. The manifest can be stored in the same raw repository as the binary cache, or in a separate one.
+
+To push to a Depot server that requires authentication, run `depot proxy` and use the proxy's local address. Depot serves the binary cache under `/nix` and raw files under `/raw/<repository>/`, e.g. `-target-store http://localhost:43407/nix -manifest-url http://localhost:43407/raw/flakegap/project.json`.
+
+#### Import from a binary cache
+
+If the airgapped machine does not have Nix or flakegap, download them from next to the manifest, and install Nix:
+
+```bash
+curl --netrc-file netrc -O https://nexus.internal.example.com/repository/raw/nix-2.36.0-x86_64-linux.tar.xz
+tar -xJf nix-2.36.0-x86_64-linux.tar.xz
+./nix-2.36.0-x86_64-linux/install --daemon
+curl --netrc-file netrc -o flakegap https://nexus.internal.example.com/repository/raw/flakegap-x86_64-linux
+chmod +x flakegap
+```
+
+The flakegap binary and the Nix installer are not signed. Once Nix is set up, flakegap is also available from the binary cache, with a signature, at the store path in the manifest's `flakegap` field.
+
+On the airgapped machine, an administrator adds the binary cache and the public key of the signing key to `/etc/nix/nix.conf`, and restarts the Nix daemon. This is required once, not for each import.
+
+```
+extra-substituters = https://nexus.internal.example.com/repository/nix
+extra-trusted-public-keys = example-1:<public key>
+```
+
+The public key is the output of `nix key convert-secret-to-public < signing.key` on the machine that ran the export. The manifest also contains it, so it can be read on the airgapped machine with `curl --netrc-file /etc/nix/netrc https://nexus.internal.example.com/repository/raw/project.json | jq -r .publicKey`. Anyone with write access to the repository can replace the manifest and the paths, so check that the key in the manifest matches the key of the signing key before trusting it.
+
+Then, any user can import the export. The import downloads the manifest, copies the source code and the outputs to the local Nix store, and copies the source code to `./code`. The source code of an export of a git repository includes the `.git` directory. Nix checks the signature of each path. Set `-code-path` to copy the source code to another directory.
+
+```bash
+flakegap import \
+  -from https://nexus.internal.example.com/repository/nix \
+  -manifest-url https://nexus.internal.example.com/repository/raw/project.json
+cd code
+nix develop
+```
+
+Nix substitutes other paths from the binary cache as they are needed, for example to rebuild the flake after a change to its source.
+
+To import paths that are not signed by a key in `trusted-public-keys`, for example from an export without `-signing-key`, set `-no-check-sigs`. As with a tarball import, only a trusted user can import paths without a trusted signature. `-no-check-sigs` only applies to the import. Builds that substitute paths from the binary cache later, for example after a change to the source, still require a signature by a key in `trusted-public-keys`.
 
 ### Validate
 
@@ -313,6 +419,38 @@ echo "Exporting Flake requirements..."
 nix run .#default -- export
 echo "Validating Flake requirements..."
 nix run .#default -- validate -image ghcr.io/a-h/flakegap:local
+```
+
+### services-run
+
+Starts the binary cache servers used by `test-depot` and `test-nexus`: a Depot server on port 43408, and a Sonatype Nexus Repository Community Edition container on port 48081. Each run starts with empty servers, and a new test signing key in `.services/signing.key`. Nexus requires Docker.
+
+Nexus refuses uploads until its End User License Agreement is accepted, so `services-run` accepts the agreement at https://links.sonatype.com/products/nxrm/ce-eula in the container. To start Depot only, run `process-compose up depot`.
+
+```bash
+process-compose up
+```
+
+### test-depot
+
+Exports `testproject` to the Depot server started by `services-run`, and runs the checks in `testproject/remote/remote_test.go`:
+
+- The flakegap binary and the Nix installer can be downloaded from next to the manifest.
+- An import into an empty store fails when the signing key is not trusted.
+- An import into an empty store with `-no-check-sigs` succeeds when the signing key is not trusted.
+- An import into an empty store succeeds when the signing key is trusted, and the imported source code is a git repository that matches the exported source code.
+- A second export, with the binary cache configured as a substituter, selects the same build inputs as the first.
+
+```bash
+go test -tags integration -timeout 60m -run 'TestExportToBinaryCache/depot' ./testproject/remote
+```
+
+### test-nexus
+
+Exports `testproject` to the Nexus container started by `services-run`, with the binary cache and the manifest in two raw hosted repositories, and runs the same checks as `test-depot`.
+
+```bash
+go test -tags integration -timeout 60m -run 'TestExportToBinaryCache/nexus' ./testproject/remote
 ```
 
 ### test-local-export

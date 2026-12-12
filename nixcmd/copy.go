@@ -21,7 +21,7 @@ func CopyFromAll(log *slog.Logger, stdout, stderr io.Writer, codeDir, sourceStor
 	total := len(paths)
 	for i := 0; i < total; i += batchSize {
 		batch := paths[i:min(i+batchSize, total)]
-		if err = copyFromPaths(stdout, stderr, codeDir, sourceStore, batch); err != nil {
+		if err = CopyFrom(stdout, stderr, codeDir, sourceStore, false, batch...); err != nil {
 			return err
 		}
 		log.Info("Copying paths to Nix store", slog.Int("paths-copied", i+len(batch)), slog.Int("total-paths", total))
@@ -30,33 +30,16 @@ func CopyFromAll(log *slog.Logger, stdout, stderr io.Writer, codeDir, sourceStor
 	return nil
 }
 
-func copyFromPaths(stdout, stderr io.Writer, codeDir, sourceStore string, paths []string) error {
-	nixPath, err := exec.LookPath("nix")
-	if err != nil {
-		return fmt.Errorf("failed to find nix on path: %w", err)
-	}
-	// --no-check-sigs: do not verify signatures on the source store paths.
-	// --option require-sigs false: allow the destination (local) store to accept
-	// paths that have no trusted signature; without this, nix.conf's require-sigs
-	// setting rejects unsigned paths even when --no-check-sigs is present.
-	// --offline: do not contact substituters (e.g. cache.nixos.org) since the
-	// source is a local file:// binary cache in an airgapped environment.
-	args := append([]string{"copy", "--no-check-sigs", "--option", "require-sigs", "false", "--offline", "--from", sourceStore}, paths...)
-	cmd := exec.Command(nixPath, args...)
-	cmd.Dir = codeDir
-	w, closer := ErrorBuffer(stdout, stderr)
-	cmd.Stderr = w
-	cmd.Stdout = w
-	return closer(cmd.Run())
-}
-
+// CopyTo copies paths and their runtime closures to targetStore. Nix skips paths that are already in the target
+// store, and by default caches the result of that check for 30 days per store URL. A target store that is replaced
+// at the same URL would then be missing paths, so the check is not cached.
 func CopyTo(stdout, stderr io.Writer, codeDir, targetStore string, derivation bool, paths ...string) (err error) {
 	nixPath, err := exec.LookPath("nix")
 	if err != nil {
 		return fmt.Errorf("failed to find nix on path: %v", err)
 	}
 
-	args := []string{"copy", "--to", targetStore}
+	args := []string{"copy", "--option", "narinfo-cache-positive-ttl", "0", "--to", targetStore}
 	if derivation {
 		args = append(args, "--derivation")
 	}
@@ -64,6 +47,33 @@ func CopyTo(stdout, stderr io.Writer, codeDir, targetStore string, derivation bo
 	cmd := exec.Command(nixPath, args...)
 	cmd.Dir = codeDir
 
+	w, closer := ErrorBuffer(stdout, stderr)
+	cmd.Stderr = w
+	cmd.Stdout = w
+	return closer(cmd.Run())
+}
+
+// CopyFrom copies paths and their runtime closures from sourceStore to the local store. When checkSigs is true, each
+// path must be signed with a key in the local store's trusted-public-keys. When it is false, paths are accepted
+// without a trusted signature, which requires the user to be a trusted user. Lookups in sourceStore are not cached,
+// for the same reason as in CopyTo.
+func CopyFrom(stdout, stderr io.Writer, codeDir, sourceStore string, checkSigs bool, paths ...string) (err error) {
+	nixPath, err := exec.LookPath("nix")
+	if err != nil {
+		return fmt.Errorf("failed to find nix on path: %w", err)
+	}
+
+	// --offline: do not contact substituters (e.g. cache.nixos.org), because the import runs in an airgapped
+	// environment.
+	args := []string{"copy", "--offline", "--option", "narinfo-cache-positive-ttl", "0", "--from", sourceStore}
+	if !checkSigs {
+		// --option require-sigs false: allow the destination (local) store to accept paths that have no trusted
+		// signature; without this, nix.conf's require-sigs setting rejects unsigned paths even when --no-check-sigs
+		// is present.
+		args = append(args, "--no-check-sigs", "--option", "require-sigs", "false")
+	}
+	cmd := exec.Command(nixPath, append(args, paths...)...)
+	cmd.Dir = codeDir
 	w, closer := ErrorBuffer(stdout, stderr)
 	cmd.Stderr = w
 	cmd.Stdout = w

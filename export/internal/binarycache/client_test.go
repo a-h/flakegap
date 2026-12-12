@@ -16,6 +16,7 @@ import (
 type fakeTransport struct {
 	m             sync.Mutex
 	urlToStatus   map[string]int
+	urlToFailures map[string]int
 	requestedURLs []string
 }
 
@@ -23,6 +24,10 @@ func (f *fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.m.Lock()
 	defer f.m.Unlock()
 	f.requestedURLs = append(f.requestedURLs, req.Method+" "+req.URL.String())
+	if f.urlToFailures[req.URL.String()] > 0 {
+		f.urlToFailures[req.URL.String()]--
+		return nil, errors.New("unexpected EOF")
+	}
 	status, ok := f.urlToStatus[req.URL.String()]
 	if !ok {
 		return nil, errors.New("connection refused")
@@ -36,10 +41,11 @@ func TestFindAvailablePaths(t *testing.T) {
 		uncachedPath = "/nix/store/im5v8wkzivxnz97cjv8594lz9w09v2xw-testproject-0.0.1"
 	)
 	tests := []struct {
-		name        string
-		urls        []string
-		urlToStatus map[string]int
-		expected    map[string]bool
+		name          string
+		urls          []string
+		urlToStatus   map[string]int
+		urlToFailures map[string]int
+		expected      map[string]bool
 	}{
 		{
 			name: "paths with a narinfo are available, and paths without are not",
@@ -70,6 +76,39 @@ func TestFindAvailablePaths(t *testing.T) {
 			expected: map[string]bool{cachedPath: false, uncachedPath: false},
 		},
 		{
+			name: "lookups that fail are retried",
+			urls: []string{"https://cache.nixos.org"},
+			urlToStatus: map[string]int{
+				"https://cache.nixos.org/8ivrpmp3arvxbr6imdwm2d28q9cjsqvi.narinfo": http.StatusOK,
+				"https://cache.nixos.org/im5v8wkzivxnz97cjv8594lz9w09v2xw.narinfo": http.StatusNotFound,
+			},
+			urlToFailures: map[string]int{
+				"https://cache.nixos.org/8ivrpmp3arvxbr6imdwm2d28q9cjsqvi.narinfo": 2,
+			},
+			expected: map[string]bool{cachedPath: true, uncachedPath: false},
+		},
+		{
+			name: "paths whose lookups fail on every attempt are unavailable",
+			urls: []string{"https://cache.nixos.org"},
+			urlToStatus: map[string]int{
+				"https://cache.nixos.org/8ivrpmp3arvxbr6imdwm2d28q9cjsqvi.narinfo": http.StatusOK,
+				"https://cache.nixos.org/im5v8wkzivxnz97cjv8594lz9w09v2xw.narinfo": http.StatusNotFound,
+			},
+			urlToFailures: map[string]int{
+				"https://cache.nixos.org/8ivrpmp3arvxbr6imdwm2d28q9cjsqvi.narinfo": 3,
+			},
+			expected: map[string]bool{cachedPath: false, uncachedPath: false},
+		},
+		{
+			name: "store parameters in a cache URL are not sent",
+			urls: []string{"https://example.com/cache/?priority=30"},
+			urlToStatus: map[string]int{
+				"https://example.com/cache/8ivrpmp3arvxbr6imdwm2d28q9cjsqvi.narinfo": http.StatusOK,
+				"https://example.com/cache/im5v8wkzivxnz97cjv8594lz9w09v2xw.narinfo": http.StatusNotFound,
+			},
+			expected: map[string]bool{cachedPath: true, uncachedPath: false},
+		},
+		{
 			name:     "caches that are not served over HTTP are not queried",
 			urls:     []string{"s3://bucket", "file:///tmp/cache"},
 			expected: map[string]bool{cachedPath: false, uncachedPath: false},
@@ -78,7 +117,8 @@ func TestFindAvailablePaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := NewClient(slog.New(slog.DiscardHandler), tt.urls)
-			c.HTTPClient = &http.Client{Transport: &fakeTransport{urlToStatus: tt.urlToStatus}}
+			c.HTTPClient = &http.Client{Transport: &fakeTransport{urlToStatus: tt.urlToStatus, urlToFailures: tt.urlToFailures}}
+			c.RetryDelay = 0
 			got, err := c.FindAvailablePaths(context.Background(), []string{cachedPath, uncachedPath})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)

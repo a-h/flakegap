@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -15,29 +16,43 @@ import (
 // Client checks whether HTTP binary caches can substitute store paths.
 type Client struct {
 	log  *slog.Logger
-	urls []string
+	urls []*url.URL
 	// HTTPClient makes the requests to the binary caches.
 	HTTPClient *http.Client
 	// Concurrency is the maximum number of requests in flight.
 	Concurrency int
+	// Attempts is the maximum number of requests made for each lookup. A lookup that fails is treated as
+	// unavailable, which adds the path's build inputs to an export, so transient failures are retried.
+	Attempts int
+	// RetryDelay is the time to wait before retrying a failed lookup.
+	RetryDelay time.Duration
 }
 
 // NewClient creates a Client for the binary caches at urls. Caches that are not served over HTTP or HTTPS are
-// skipped, so paths that only they hold are reported as unavailable.
+// skipped, so paths that only they hold are reported as unavailable. Store parameters in the query string, such as
+// priority=30, are not sent to the binary cache.
 func NewClient(log *slog.Logger, urls []string) *Client {
-	var httpURLs []string
-	for _, u := range urls {
-		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-			log.Warn("Skipping binary cache that is not served over HTTP", slog.String("url", u))
+	var httpURLs []*url.URL
+	for _, rawURL := range urls {
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			log.Warn("Skipping binary cache with an invalid URL", slog.String("url", rawURL), slog.Any("error", err))
 			continue
 		}
-		httpURLs = append(httpURLs, strings.TrimSuffix(u, "/"))
+		if u.Scheme != "https" && u.Scheme != "http" {
+			log.Warn("Skipping binary cache that is not served over HTTP", slog.String("url", rawURL))
+			continue
+		}
+		u.RawQuery = ""
+		httpURLs = append(httpURLs, u)
 	}
 	return &Client{
 		log:         log,
 		urls:        httpURLs,
 		HTTPClient:  &http.Client{Timeout: 30 * time.Second},
 		Concurrency: 16,
+		Attempts:    3,
+		RetryDelay:  time.Second,
 	}
 }
 
@@ -84,7 +99,7 @@ func (c *Client) checkPath(ctx context.Context, storePath string) (available boo
 		return false, []error{fmt.Errorf("invalid store path %q", storePath)}
 	}
 	for _, u := range c.urls {
-		available, err := c.checkNARInfo(ctx, u+"/"+hash+".narinfo")
+		available, err := c.checkNARInfoWithRetries(ctx, u.JoinPath(hash+".narinfo").String())
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -94,6 +109,23 @@ func (c *Client) checkPath(ctx context.Context, storePath string) (available boo
 		}
 	}
 	return false, errs
+}
+
+func (c *Client) checkNARInfoWithRetries(ctx context.Context, url string) (available bool, err error) {
+	for attempt := range c.Attempts {
+		if attempt > 0 {
+			time.Sleep(c.RetryDelay)
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		available, err = c.checkNARInfo(ctx, url)
+		if err != nil {
+			continue
+		}
+		return available, nil
+	}
+	return false, err
 }
 
 func (c *Client) checkNARInfo(ctx context.Context, url string) (available bool, err error) {
