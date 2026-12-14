@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     gitignore = {
       url = "github:hercules-ci/gitignore.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -129,7 +129,7 @@
           src = gitignore.lib.gitignoreSource ./.;
           go = pkgs.go;
           subPackages = [ "cmd/${name}" ];
-          vendorHash = "sha256-tlxeKzzNU8Ji9tqm0CG0zIet5+S2OKLACt3osbSkAfg=";
+          vendorHash = "sha256-o4qXbgb2csmGNzsUFyLfizx3VEPKIC9Yj3NJbbRcUlY=";
           goSum = ./go.sum;
           env = {
             CGO_ENABLED = "0";
@@ -155,7 +155,6 @@
         pkgs.go
         pkgs.jq
         pkgs.nix
-        pkgs.nixVersions.nix_2_28
         pkgs.process-compose
         pkgs.version
         pkgs.wget

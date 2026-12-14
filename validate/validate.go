@@ -10,6 +10,7 @@ import (
 
 	"github.com/a-h/flakegap/archive"
 	"github.com/a-h/flakegap/container"
+	"github.com/moby/moby/client"
 )
 
 type Args struct {
@@ -61,7 +62,12 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 	log.Info("Running build in airgapped container without binary cache", slog.String("platform", containerPlatform.String()), slog.String("image", args.Image))
 
 	codePath := filepath.Join(tgtPath, "source")
-	if err = container.Run(ctx, log, containerPlatform, args.Image, codePath, tgtPath, args.DevelopCommand); err != nil {
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return fmt.Errorf("failed to create docker client: %w", err)
+	}
+	defer cli.Close()
+	if err = container.NewRunner(log, cli).Run(ctx, containerPlatform, args.Image, codePath, tgtPath, args.DevelopCommand); err != nil {
 		return fmt.Errorf("failed to run container: %w", err)
 	}
 
