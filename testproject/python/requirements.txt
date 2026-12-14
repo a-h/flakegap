@@ -11,4 +11,4 @@ pluggy==1.5.0
 python-lsp-jsonrpc==1.1.2
 python-lsp-server==1.12.2
 ujson==5.13.0
-Werkzeug==3.1.8
+Werkzeug==3.1.9
