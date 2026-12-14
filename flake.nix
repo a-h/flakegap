@@ -129,7 +129,7 @@
           src = gitignore.lib.gitignoreSource ./.;
           go = pkgs.go;
           subPackages = [ "cmd/${name}" ];
-          vendorHash = "sha256-o4qXbgb2csmGNzsUFyLfizx3VEPKIC9Yj3NJbbRcUlY=";
+          vendorHash = "sha256-0r7Txh4RI39asJwM3yqnjFJ7evgyNU6RzcaymzmYEx0=";
           goSum = ./go.sum;
           env = {
             CGO_ENABLED = "0";
@@ -156,6 +156,9 @@
         pkgs.jq
         pkgs.nix
         pkgs.process-compose
+        # SeaweedFS is the S3-compatible server used by the test-s3 task, and the AWS CLI copies its buckets to disk.
+        pkgs.seaweedfs
+        pkgs.awscli2
         pkgs.version
         pkgs.wget
         pkgs.xc

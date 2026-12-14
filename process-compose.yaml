@@ -1,6 +1,6 @@
 version: "0.5"
 
-# Binary cache servers for the test-depot and test-nexus tasks. Each run starts with empty servers.
+# Binary cache servers for the test-depot, test-nexus, and test-s3 tasks. Each run starts with empty servers.
 processes:
   setup:
     command: |
@@ -18,6 +18,25 @@ processes:
         host: 127.0.0.1
         port: 43408
         path: /nix/nix-cache-info
+
+  # SeaweedFS serves the S3 API on port 43410, and uses ports 43411 to 43413 for its master, volume, and filer
+  # servers. The nix bucket holds the binary cache, and the raw bucket holds the manifest. The credentials in
+  # testproject/remote/s3.json match the ones set by testproject/remote/remote_test.go.
+  seaweedfs:
+    command: |
+      mkdir -p .services/seaweedfs
+      weed mini -dir=.services/seaweedfs -ip=127.0.0.1 -ip.bind=127.0.0.1 \
+        -s3.port=43410 -master.port=43411 -volume.port=43412 -filer.port=43413 \
+        -admin.ui=false -admin.port.legacy=0 -webdav=false \
+        -bucket=nix,raw -s3.config=testproject/remote/s3.json
+    depends_on:
+      setup:
+        condition: process_completed_successfully
+    readiness_probe:
+      exec:
+        command: curl --silent --output /dev/null http://127.0.0.1:43410/
+      period_seconds: 2
+      failure_threshold: 30
 
   # nixpkgs contains Nexus 3.70.1, which is marked as insecure because of vulnerabilities fixed in Nexus 3.77 and
   # 3.78. The nixpkgs package has not been updated since (https://github.com/NixOS/nixpkgs/issues/401210), so the

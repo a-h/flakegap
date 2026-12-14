@@ -48,6 +48,35 @@ func TestFilesystemCopyTo(t *testing.T) {
 	}
 }
 
+func TestFilesystemCopyToSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"bin/python3.12": "python"})
+	if err := os.Symlink("python3.12", filepath.Join(dir, "bin", "python")); err != nil {
+		t.Fatalf("failed to create relative link: %v", err)
+	}
+	if err := os.Symlink("/nix/store/aaa-python3/bin/python3.12", filepath.Join(dir, "bin", "python-store")); err != nil {
+		t.Fatalf("failed to create absolute link: %v", err)
+	}
+	dst := filepath.Join(t.TempDir(), "source")
+
+	if err := NewFilesystem(dir).CopyTo(t.Context(), dst); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	got := map[string]string{}
+	for _, name := range []string{"python", "python-store"} {
+		target, err := os.Readlink(filepath.Join(dst, "bin", name))
+		if err != nil {
+			t.Fatalf("failed to read link %s: %v", name, err)
+		}
+		got[name] = target
+	}
+	expected := map[string]string{"python": "python3.12", "python-store": "/nix/store/aaa-python3/bin/python3.12"}
+	if diff := cmp.Diff(expected, got); diff != "" {
+		t.Error(diff)
+	}
+}
+
 func writeFiles(t *testing.T, dir string, nameToContent map[string]string) {
 	t.Helper()
 	for name, content := range nameToContent {

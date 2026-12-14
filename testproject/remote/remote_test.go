@@ -9,16 +9,15 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/a-h/flakegap/store"
 	"github.com/a-h/flakegap/netrc"
 	"github.com/a-h/flakegap/nixcmd"
-	"github.com/a-h/flakegap/rawrepository"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -36,6 +35,9 @@ func TestExportToBinaryCache(t *testing.T) {
 		name        string
 		cacheURL    string
 		manifestURL string
+		env         map[string]string
+		// s3EndpointURL is the endpoint of an S3 server, whose buckets are copied to disk with aws s3 sync, or empty.
+		s3EndpointURL string
 	}{
 		{
 			name:        "depot",
@@ -46,6 +48,17 @@ func TestExportToBinaryCache(t *testing.T) {
 			name:        "nexus",
 			cacheURL:    "http://127.0.0.1:48081/repository/nix",
 			manifestURL: "http://127.0.0.1:48081/repository/raw/flakegap/testproject.json",
+		},
+		{
+			name:        "s3",
+			cacheURL:    "s3://nix?endpoint=127.0.0.1:43410&scheme=http",
+			manifestURL: "s3://raw/flakegap/testproject.json?endpoint=127.0.0.1:43410&scheme=http",
+			env: map[string]string{
+				"AWS_ACCESS_KEY_ID":     "flakegap-test",
+				"AWS_SECRET_ACCESS_KEY": "flakegap-test-secret",
+				"AWS_DEFAULT_REGION":    "us-east-1",
+			},
+			s3EndpointURL: "http://127.0.0.1:43410",
 		},
 	}
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
@@ -62,7 +75,6 @@ func TestExportToBinaryCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read netrc file: %v", err)
 	}
-	repository := rawrepository.NewClient(slog.New(slog.DiscardHandler), credentials)
 	system, err := exec.Command("nix", "eval", "--impure", "--raw", "--expr", "builtins.currentSystem").Output()
 	if err != nil {
 		t.Fatalf("failed to get the current system: %v", err)
@@ -76,6 +88,10 @@ func TestExportToBinaryCache(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The environment is read by the test's own S3 requests, and by the flakegap and nix processes.
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
 			dir := filepath.Join(work, tt.name)
 			project := filepath.Join(dir, "testproject")
 			copyTestProject(t, repo, project)
@@ -101,9 +117,15 @@ func TestExportToBinaryCache(t *testing.T) {
 				return
 			}
 
+			t.Run("a check finds every file of the export in the binary cache", func(t *testing.T) {
+				if output, err := runCommand(dir, []string{"NIX_CONFIG=" + nixConfig}, flakegap, "check", "-from", tt.cacheURL, "-manifest-url", tt.manifestURL); err != nil {
+					t.Errorf("check failed: %v\n%s", err, output)
+				}
+			})
+
 			t.Run("flakegap and the Nix installer can be downloaded from next to the manifest", func(t *testing.T) {
 				binary := filepath.Join(dir, "flakegap-downloaded")
-				downloadFile(t, repository, tt.manifestURL, "flakegap-"+string(system), binary)
+				downloadFile(t, credentials, tt.manifestURL, "flakegap-"+string(system), binary)
 				if err := os.Chmod(binary, 0755); err != nil {
 					t.Fatalf("failed to make flakegap executable: %v", err)
 				}
@@ -112,7 +134,7 @@ func TestExportToBinaryCache(t *testing.T) {
 				}
 				installerName := "nix-" + nixVersion + "-" + string(system)
 				installer := filepath.Join(dir, "nix.tar.xz")
-				downloadFile(t, repository, tt.manifestURL, installerName+".tar.xz", installer)
+				downloadFile(t, credentials, tt.manifestURL, installerName+".tar.xz", installer)
 				if output, err := runCommand(dir, nil, "tar", "-tJf", installer, installerName+"/install"); err != nil {
 					t.Errorf("installer does not contain the install script: %v\n%s", err, output)
 				}
@@ -151,6 +173,62 @@ func TestExportToBinaryCache(t *testing.T) {
 					t.Error(diff)
 				}
 			})
+
+			if tt.s3EndpointURL != "" {
+				t.Run("an export with the wrong credentials fails before it builds anything", func(t *testing.T) {
+					output, err := runCommand(project, []string{"NIX_CONFIG=" + nixConfig, "AWS_SECRET_ACCESS_KEY=wrong"}, flakegap, exportArgs...)
+					if err == nil {
+						t.Fatal("export succeeded with the wrong credentials")
+					}
+					if !strings.Contains(output, "failed to write to the directory of the manifest URL") {
+						t.Error("expected the export to fail to write to the directory of the manifest URL")
+					}
+					if strings.Contains(output, "Exporting Nix closures") {
+						t.Error("expected the export to fail before exporting Nix closures")
+					}
+				})
+
+				t.Run("a copy of the buckets on disk can be checked and imported", func(t *testing.T) {
+					disk := filepath.Join(dir, "disk")
+					for _, bucket := range []string{"nix", "raw"} {
+						if output, err := runCommand(dir, nil, "aws", "s3", "sync", "--endpoint-url", tt.s3EndpointURL, "s3://"+bucket, filepath.Join(disk, bucket)); err != nil {
+							t.Fatalf("failed to copy the %s bucket to disk: %v\n%s", bucket, err, output)
+						}
+					}
+					cacheURL := "file://" + filepath.Join(disk, "nix")
+					manifestURL := "file://" + filepath.Join(disk, "raw", "flakegap", "testproject.json")
+					if output, err := runCommand(dir, nil, flakegap, "check", "-from", cacheURL, "-manifest-url", manifestURL); err != nil {
+						t.Fatalf("check of the copy failed: %v\n%s", err, output)
+					}
+					code := filepath.Join(dir, "disk-code")
+					_, err := runCommand(dir, []string{"NIX_CONFIG=" + nixConfig + "\nstore = local?root=" + filepath.Join(dir, "disk-store") + "\ntrusted-public-keys = " + publicKey},
+						flakegap, "import", "-from", cacheURL, "-manifest-url", manifestURL, "-code-path", code)
+					if err != nil {
+						t.Fatalf("import from the copy failed: %v", err)
+					}
+					if diff := cmp.Diff(readFileHashes(t, project), readFileHashes(t, code)); diff != "" {
+						t.Error(diff)
+					}
+				})
+
+				t.Run("a check of a copy on disk finds a missing NAR file", func(t *testing.T) {
+					disk := filepath.Join(dir, "disk")
+					nars, err := filepath.Glob(filepath.Join(disk, "nix", "nar", "*"))
+					if err != nil || len(nars) == 0 {
+						t.Fatalf("failed to find NAR files in the copy: %v", err)
+					}
+					if err = os.Remove(nars[0]); err != nil {
+						t.Fatalf("failed to remove a NAR file: %v", err)
+					}
+					output, err := runCommand(dir, nil, flakegap, "check", "-from", "file://"+filepath.Join(disk, "nix"), "-manifest-url", "file://"+filepath.Join(disk, "raw", "flakegap", "testproject.json"))
+					if err == nil {
+						t.Fatal("check passed with a missing NAR file")
+					}
+					if !strings.Contains(output, "missing NAR file file://"+nars[0]) {
+						t.Errorf("expected the check to report the missing NAR file %q", nars[0])
+					}
+				})
+			}
 
 			t.Run("a second export with the binary cache as a substituter selects the same build inputs", func(t *testing.T) {
 				secondExport, err := runCommand(project, []string{"NIX_CONFIG=" + nixConfig + "\nextra-substituters = " + tt.cacheURL}, flakegap, exportArgs...)
@@ -272,13 +350,17 @@ func copyFile(t *testing.T, src, dst string) {
 }
 
 // downloadFile downloads the file called name from the directory of manifestURL to path.
-func downloadFile(t *testing.T, repository *rawrepository.Client, manifestURL, name, path string) {
+func downloadFile(t *testing.T, credentials netrc.Netrc, manifestURL, name, path string) {
 	t.Helper()
-	base, err := url.Parse(manifestURL)
+	u, err := store.ResolveSiblingURL(manifestURL, name)
 	if err != nil {
 		t.Fatalf("invalid manifest URL: %v", err)
 	}
-	body, err := repository.Get(t.Context(), base.ResolveReference(&url.URL{Path: name}).String())
+	files, err := store.New(t.Context(), slog.New(slog.DiscardHandler), credentials, u)
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+	body, err := files.Get(t.Context(), u)
 	if err != nil {
 		t.Fatalf("failed to download %q: %v", name, err)
 	}

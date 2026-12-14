@@ -16,19 +16,27 @@ type Manifest struct {
 	Flakegap string `json:"flakegap,omitempty"`
 	// PublicKey is the public key of the key that signed the export, or empty if the export was not signed.
 	PublicKey string `json:"publicKey,omitempty"`
+	// Paths is every store path that the export copied to the binary cache, sorted, so that a check can find files
+	// that are missing from a copy of the binary cache.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // New creates a Manifest. flakegap and publicKey are empty if the export does not include flakegap, or is not signed.
-func New(source string, outputs map[string][]string, flakegap, publicKey string) Manifest {
+// paths is every store path in the export, in any order.
+func New(source string, outputs map[string][]string, flakegap, publicKey string, paths []string) Manifest {
+	paths = slices.Clone(paths)
+	slices.Sort(paths)
 	return Manifest{
 		Source:    source,
 		Outputs:   outputs,
 		Flakegap:  flakegap,
 		PublicKey: publicKey,
+		Paths:     slices.Compact(paths),
 	}
 }
 
-// ListStorePaths returns the sorted store paths of the source and the outputs.
+// ListStorePaths returns the sorted store paths of the source and the outputs, which an import copies with their
+// runtime closures.
 func (m Manifest) ListStorePaths() (paths []string) {
 	paths = append(paths, m.Source)
 	for _, ref := range slices.Sorted(maps.Keys(m.Outputs)) {

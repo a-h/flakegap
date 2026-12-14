@@ -6,6 +6,9 @@ import (
 	"slices"
 )
 
+// filteredFS implements fs.ReadLinkFS, so that os.CopyFS copies symbolic links instead of failing on them.
+var _ fs.ReadLinkFS = filteredFS{}
+
 type filteredFS struct {
 	fsys   fs.FS
 	ignore []string
@@ -29,6 +32,14 @@ func (f filteredFS) ReadLink(name string) (string, error) {
 		return "", &fs.PathError{Op: "readlink", Path: name, Err: errors.ErrUnsupported}
 	}
 	return rl.ReadLink(name)
+}
+
+func (f filteredFS) Lstat(name string) (fs.FileInfo, error) {
+	rl, ok := f.fsys.(fs.ReadLinkFS)
+	if !ok {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: errors.ErrUnsupported}
+	}
+	return rl.Lstat(name)
 }
 
 type filteredFile struct {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/a-h/flakegap/netrc"
+	"github.com/a-h/flakegap/store/httpstore"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -55,9 +56,9 @@ func createTestClient(t *testing.T, transport *fakeTransport, netrcContents stri
 	if err != nil {
 		t.Fatalf("failed to parse netrc: %v", err)
 	}
-	c := NewClient(slog.New(slog.DiscardHandler), n)
-	c.Repository.HTTPClient = &http.Client{Transport: transport}
-	return c
+	s := httpstore.New(slog.New(slog.DiscardHandler), n)
+	s.HTTPClient = &http.Client{Transport: transport}
+	return NewClient(s)
 }
 
 const manifestJSON = `{
@@ -68,7 +69,12 @@ const manifestJSON = `{
     ]
   },
   "flakegap": "/nix/store/ddd-flakegap",
-  "publicKey": "test-1:abc"
+  "publicKey": "test-1:abc",
+  "paths": [
+    "/nix/store/aaa-lib",
+    "/nix/store/bbb-source",
+    "/nix/store/ccc-app"
+  ]
 }`
 
 var testManifest = Manifest{
@@ -76,6 +82,7 @@ var testManifest = Manifest{
 	Outputs:   map[string][]string{".#packages.x86_64-linux.default": {"/nix/store/ccc-app"}},
 	Flakegap:  "/nix/store/ddd-flakegap",
 	PublicKey: "test-1:abc",
+	Paths:     []string{"/nix/store/aaa-lib", "/nix/store/bbb-source", "/nix/store/ccc-app"},
 }
 
 func TestPut(t *testing.T) {

@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// nix copy --to file://$PWD/nix-export/nix-store `nix-store --realise $(nix path-info --recursive --derivation .#)`
-func PathInfo(stdout, stderr io.Writer, codeDir string, recursive, derivation bool, ref string) (paths []string, err error) {
+// PathInfo returns the store paths of refs, which are flake output references or store paths. With recursive, it
+// returns their closures.
+func PathInfo(stdout, stderr io.Writer, codeDir string, recursive, derivation bool, refs ...string) (paths []string, err error) {
 	nixPath, err := exec.LookPath("nix")
 	if err != nil {
 		return paths, fmt.Errorf("failed to find nix on path: %w", err)
@@ -25,12 +26,12 @@ func PathInfo(stdout, stderr io.Writer, codeDir string, recursive, derivation bo
 		base = append(base, "--derivation")
 	}
 
-	args := append(slices.Clone(base), "--json-format", "1", ref)
+	args := append(append(slices.Clone(base), "--json-format", "1"), refs...)
 	outBytes, errBytes, runErr := runPathInfo(nixPath, codeDir, args)
 	if runErr != nil {
 		if strings.Contains(string(errBytes), "unrecognised flag") {
 			// --json-format is not supported by this Nix version; retry without it.
-			args = append(base, ref)
+			args = append(base, refs...)
 			outBytes, errBytes, runErr = runPathInfo(nixPath, codeDir, args)
 		}
 		if runErr != nil {

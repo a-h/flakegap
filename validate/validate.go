@@ -24,6 +24,10 @@ type Args struct {
 	Platform string
 	// DevelopCommand is run with bash in each development shell, after the outputs are built.
 	DevelopCommand string
+	// TemporaryPath is the directory to extract the export to. It defaults to the home directory, because Docker
+	// Desktop and colima share it with their virtual machine, so it can be mounted into the container, and the system
+	// temporary directory may be too small for the export.
+	TemporaryPath string
 }
 
 func (a Args) Validate() error {
@@ -41,14 +45,23 @@ func (a Args) Validate() error {
 }
 
 func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
-	log.Info("Extracting nix export to temp dir")
-
+	if err = args.Validate(); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
 	containerPlatform, err := container.NewPlatform(args.Platform)
 	if err != nil {
 		return err
 	}
 
-	tgtPath, err := os.MkdirTemp("", "flakegap")
+	baseDir := args.TemporaryPath
+	if baseDir == "" {
+		baseDir, err = os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("failed to find home directory, set -temporary-path: %w", err)
+		}
+	}
+	log.Info("Extracting nix export", slog.String("dir", baseDir))
+	tgtPath, err := os.MkdirTemp(baseDir, "flakegap-validate-")
 	if err != nil {
 		return fmt.Errorf("failed to create temp dir: %w", err)
 	}
@@ -62,7 +75,20 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 	log.Info("Running build in airgapped container without binary cache", slog.String("platform", containerPlatform.String()), slog.String("image", args.Image))
 
 	codePath := filepath.Join(tgtPath, "source")
-	cli, err := client.New(client.FromEnv)
+	contextReader, err := container.NewDockerContextReader()
+	if err != nil {
+		return err
+	}
+	host, err := contextReader.FindHost()
+	if err != nil {
+		return fmt.Errorf("failed to find the Docker host: %w", err)
+	}
+	opts := []client.Opt{client.FromEnv}
+	if host != "" {
+		log.Debug("Using the Docker host of the current Docker context", slog.String("host", host))
+		opts = append(opts, client.WithHost(host))
+	}
+	cli, err := client.New(opts...)
 	if err != nil {
 		return fmt.Errorf("failed to create docker client: %w", err)
 	}

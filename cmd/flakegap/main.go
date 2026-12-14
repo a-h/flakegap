@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/a-h/flakegap/checkcmd"
 	"github.com/a-h/flakegap/export"
 	"github.com/a-h/flakegap/importcmd"
 	"github.com/a-h/flakegap/sloghandler"
@@ -54,6 +55,8 @@ func main() {
 		err = exportCmd(ctx)
 	case "import":
 		err = importCmd(ctx)
+	case "check":
+		err = checkCmd(ctx)
 	case "validate":
 		err = validateCmd(ctx)
 	default:
@@ -111,8 +114,8 @@ func exportCmd(ctx context.Context) error {
 	cmdFlags.StringVar(&args.BuildInputs, "build-inputs", export.BuildInputsUncached, "Build inputs to export. \"uncached\" walks the dependencies of each flake output and exports each dependency. It stops at dependencies that a binary cache holds, such as nixpkgs packages, and follows dependencies that no binary cache holds, such as those built from the flake's source, so that they can be rebuilt after changes to the source. \"all\" exports every dependency in the build closure, including the bootstrap chain, so that changes to nixpkgs packages can also be rebuilt.")
 	cmdFlags.BoolVar(&args.UseFilesystemCopy, "use-filesystem-copy", false, "Copy the source directory instead of cloning it with git. The copy includes files ignored by .gitignore.")
 	cmdFlags.BoolVar(&args.AllowDirty, "allow-dirty", false, "Allow export of a git repository with uncommitted changes. Uncommitted changes are not included in the exported source.")
-	cmdFlags.StringVar(&args.TargetStore, "target-store", "", "Nix store URL to export to instead of a tarball, e.g. https://nexus.example.com/repository/nix. Parameters such as compression=zstd can be set in the URL. Defaults to xz compression with parallel compression enabled. Credentials are read from Nix's netrc-file.")
-	cmdFlags.StringVar(&args.ManifestURL, "manifest-url", "", "URL to upload the manifest of the export to with an HTTP PUT request, e.g. https://nexus.example.com/repository/raw/project.json. The manifest lists the store paths of the source code and of each flake output, and the public key of the signing key, so that the import can find them. Required when -target-store is not a file:// store.")
+	cmdFlags.StringVar(&args.TargetStore, "target-store", "", "Nix store URL to export to instead of a tarball, e.g. https://nexus.example.com/repository/nix or s3://bucket?region=eu-west-2. Parameters such as compression=zstd can be set in the URL. Defaults to xz compression with parallel compression enabled. HTTP credentials are read from Nix's netrc-file, and S3 credentials from the AWS credential chain.")
+	cmdFlags.StringVar(&args.ManifestURL, "manifest-url", "", "http://, https://, or s3:// URL to upload the manifest of the export to, e.g. https://nexus.example.com/repository/raw/project.json or s3://bucket/flakegap/project.json?region=eu-west-2. An s3:// URL takes the same region, endpoint, profile, scheme, and addressing-style parameters as a Nix S3 store URL. The manifest lists the store paths of the source code and of each flake output, and the public key of the signing key, so that the import can find them. Required when -target-store is not a file:// store.")
 	cmdFlags.StringVar(&args.SigningKey, "signing-key", "", "Path to a Nix secret key file, created with nix key generate-secret, to sign the exported store paths with. Use the same key for each export, because paths that are already in the target store are not signed again. If not set, the paths are not signed, and an import from the target store fails unless the binary cache server signs them, or the import uses -no-check-sigs.")
 	cmdFlags.BoolVar(&args.ExportTools, "export-tools", true, "Add flakegap and the Nix installer for the target system to the export, so that they can be installed on the airgapped machine.")
 	cmdFlags.StringVar(&args.FlakegapRef, "flakegap-ref", getFlakegapRef(), "Flake reference of the flakegap flake to build for the target system. Defaults to the version of this flakegap binary.")
@@ -140,6 +143,25 @@ func getFlakegapRef() (ref string) {
 	return "github:a-h/flakegap/" + version
 }
 
+func checkCmd(ctx context.Context) error {
+	args := checkcmd.Args{}
+	var verboseFlag bool
+	var logLevelFlag string
+	cmdFlags := flag.NewFlagSet("check", flag.ContinueOnError)
+	cmdFlags.StringVar(&args.From, "from", "", "URL of the binary cache to check, e.g. file:///mnt/disk/nix for a copy of a bucket on a disk, or the URL passed to -target-store.")
+	cmdFlags.StringVar(&args.ManifestURL, "manifest-url", "", "http://, https://, s3://, or file:// URL of the manifest uploaded by the export.")
+	cmdFlags.BoolVar(&verboseFlag, "v", false, "")
+	cmdFlags.StringVar(&logLevelFlag, "log-level", "info", "")
+	cmdFlags.BoolVar(&args.Help, "help", false, "Show usage and quit")
+	cmdFlags.Parse(os.Args[2:])
+	if args.Help {
+		cmdFlags.PrintDefaults()
+		os.Exit(1)
+	}
+	log := newLogger(logLevelFlag, verboseFlag, os.Stderr)
+	return checkcmd.Run(ctx, log, args)
+}
+
 func importCmd(ctx context.Context) error {
 	args := importcmd.Args{}
 	var verboseFlag bool
@@ -147,7 +169,7 @@ func importCmd(ctx context.Context) error {
 	cmdFlags := flag.NewFlagSet("import", flag.ContinueOnError)
 	cmdFlags.StringVar(&args.ImportFileName, "import-filename", "nix-export.tar.gz", "Path to the tar.gz file created by the export command.")
 	cmdFlags.StringVar(&args.From, "from", "", "URL of the binary cache that the export was uploaded to with -target-store. When set, the import copies the source code and outputs listed in the manifest at -manifest-url instead of extracting -import-filename.")
-	cmdFlags.StringVar(&args.ManifestURL, "manifest-url", "", "URL of the manifest uploaded by the export.")
+	cmdFlags.StringVar(&args.ManifestURL, "manifest-url", "", "http://, https://, s3://, or file:// URL of the manifest uploaded by the export.")
 	cmdFlags.StringVar(&args.CodePath, "code-path", "code", "Directory to copy the source code to when -from is set. The directory must not exist.")
 	cmdFlags.BoolVar(&args.NoCheckSigs, "no-check-sigs", false, "Accept paths from the binary cache set by -from that are not signed by a key in trusted-public-keys, for example an export without -signing-key. Requires a trusted user.")
 	cmdFlags.BoolVar(&verboseFlag, "v", false, "")
@@ -171,6 +193,7 @@ func validateCmd(ctx context.Context) error {
 	cmdFlags.StringVar(&args.ExportFileName, "export-filename", "nix-export.tar.gz", "Filename of the nix-export.tar.gz file, defaults to nix-export.tar.gz")
 	cmdFlags.StringVar(&args.Platform, "platform", "amd64", "Platform to run the export on, e.g. amd64 / x86_64, arm64 / aarch64")
 	cmdFlags.StringVar(&args.Image, "image", "ghcr.io/a-h/flakegap:latest", "Image to run")
+	cmdFlags.StringVar(&args.TemporaryPath, "temporary-path", "", "Directory to extract the export to. Defaults to the home directory, which Docker Desktop and colima share with their virtual machine.")
 	cmdFlags.StringVar(&args.DevelopCommand, "develop-command", "", "Command to run in each development shell. Each development shell is started as an interactive shell with nix develop whether or not a command is set.")
 	cmdFlags.BoolVar(&verboseFlag, "v", false, "")
 	cmdFlags.StringVar(&logLevelFlag, "log-level", "info", "")
@@ -195,13 +218,16 @@ Usage:
     - Exports all of the source code, builds, devShells and dependencies.
 
   flakegap export -target-store <binary cache URL> -manifest-url <manifest URL>
-    - Exports to a binary cache, such as a Nexus raw repository, instead of a tarball.
+    - Exports to a binary cache, such as a Nexus raw repository or an S3 bucket, instead of a tarball.
 
   flakegap validate
     - Validates that the export worked by running a build in an airgapped container.
 
   flakegap import
     - Imports the output of the export command into the local Nix store.
+
+  flakegap check -from <binary cache URL> -manifest-url <manifest URL>
+    - Checks that every file of an export is in a binary cache, or in a copy of one on a disk.
 
   flakegap import -from <binary cache URL> -manifest-url <manifest URL>
     - Copies the source code and outputs of an export from a binary cache.

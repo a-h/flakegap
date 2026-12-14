@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "flakegap-test",
+      "credentials": [
+        {
+          "accessKey": "flakegap-test",
+          "secretKey": "flakegap-test-secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

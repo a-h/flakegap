@@ -15,6 +15,7 @@ func TestGitValidate(t *testing.T) {
 	tests := []struct {
 		name          string
 		isRepo        bool
+		subdirectory  string
 		uncommitted   map[string]string
 		allowDirty    bool
 		expectedError error
@@ -38,18 +39,37 @@ func TestGitValidate(t *testing.T) {
 		{
 			name:          "directories that are not repositories are rejected",
 			isRepo:        false,
-			expectedError: git.ErrRepositoryNotExists,
+			expectedError: ErrNotRepositoryRoot,
+		},
+		{
+			name:          "directories that are not repositories are rejected when uncommitted changes are allowed",
+			isRepo:        false,
+			allowDirty:    true,
+			expectedError: ErrNotRepositoryRoot,
+		},
+		{
+			name:          "subdirectories of repositories are rejected, because the clone copies the whole repository",
+			isRepo:        true,
+			subdirectory:  "sub",
+			expectedError: ErrNotRepositoryRoot,
+		},
+		{
+			name:          "subdirectories of repositories are rejected when uncommitted changes are allowed",
+			isRepo:        true,
+			subdirectory:  "sub",
+			allowDirty:    true,
+			expectedError: ErrNotRepositoryRoot,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if tt.isRepo {
-				dir = createCommittedRepo(t, map[string]string{"a.txt": "a"})
+				dir = createCommittedRepo(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"})
 			}
 			writeFiles(t, dir, tt.uncommitted)
 
-			err := NewGit(dir, tt.allowDirty).Validate()
+			err := NewGit(filepath.Join(dir, tt.subdirectory), tt.allowDirty).Validate()
 			if !errors.Is(err, tt.expectedError) {
 				t.Errorf("got error %v, expected %v", err, tt.expectedError)
 			}

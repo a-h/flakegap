@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/a-h/flakegap/netrc"
-	"github.com/a-h/flakegap/rawrepository"
+	"github.com/a-h/flakegap/store/httpstore"
 )
 
 const maxChecksumBytes = 1_000
@@ -22,7 +22,7 @@ const maxChecksumBytes = 1_000
 type Downloader struct {
 	log *slog.Logger
 	// Repository makes the requests.
-	Repository *rawrepository.Client
+	Repository *httpstore.Store
 	// ReleasesURL is the base URL of the Nix releases.
 	ReleasesURL string
 }
@@ -31,7 +31,7 @@ type Downloader struct {
 func NewDownloader(log *slog.Logger) *Downloader {
 	return &Downloader{
 		log:         log,
-		Repository:  rawrepository.NewClient(log, netrc.Netrc{}),
+		Repository:  httpstore.New(log, netrc.Netrc{}),
 		ReleasesURL: "https://releases.nixos.org/nix",
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/a-h/flakegap/manifest"
 	"github.com/a-h/flakegap/netrc"
 	"github.com/a-h/flakegap/nixcmd"
+	"github.com/a-h/flakegap/store"
 )
 
 // Importer imports an export from a remote binary cache. By default, Nix checks the signature of each path, so the
@@ -20,22 +21,32 @@ type Importer struct {
 	storeURL    string
 	manifestURL string
 	codePath    string
-	netrcFile   string
 	checkSigs   bool
+	// Files downloads the manifest.
+	Files store.Store
 }
 
 // New creates an Importer that copies the store paths listed in the manifest at manifestURL from the binary cache at
-// storeURL, and copies the source code to codePath. Requests for the manifest read credentials from netrcFile. When
-// checkSigs is false, paths are accepted without a trusted signature, which requires a trusted user.
-func New(log *slog.Logger, storeURL, manifestURL, codePath, netrcFile string, checkSigs bool) Importer {
+// storeURL, and copies the source code to codePath. Downloads from http:// and https:// manifest URLs read
+// credentials from netrcFile, which is Nix's netrc-file setting. A missing netrc file is treated as an empty one. When checkSigs is false, paths are accepted without
+// a trusted signature, which requires a trusted user.
+func New(ctx context.Context, log *slog.Logger, storeURL, manifestURL, codePath, netrcFile string, checkSigs bool) (importer Importer, err error) {
+	n, err := netrc.ParseFile(netrcFile)
+	if err != nil {
+		return importer, fmt.Errorf("failed to read Nix netrc file %q: %w", netrcFile, err)
+	}
+	files, err := store.New(ctx, log, n, manifestURL)
+	if err != nil {
+		return importer, err
+	}
 	return Importer{
 		log:         log,
 		storeURL:    storeURL,
 		manifestURL: manifestURL,
 		codePath:    codePath,
-		netrcFile:   netrcFile,
 		checkSigs:   checkSigs,
-	}
+		Files:       files,
+	}, nil
 }
 
 // Import downloads the manifest, copies the source code and the outputs listed in it to the local Nix store, and
@@ -49,13 +60,9 @@ func (importer Importer) Import(ctx context.Context) (err error) {
 	default:
 		return fmt.Errorf("code path %q already exists", importer.codePath)
 	}
-	n, err := netrc.ParseFile(importer.netrcFile)
-	if err != nil {
-		return fmt.Errorf("failed to read Nix netrc file %q: %w", importer.netrcFile, err)
-	}
 
 	importer.log.Info("Downloading manifest", slog.String("url", importer.manifestURL))
-	m, err := manifest.NewClient(importer.log, n).Get(ctx, importer.manifestURL)
+	m, err := manifest.NewClient(importer.Files).Get(ctx, importer.manifestURL)
 	if err != nil {
 		return err
 	}

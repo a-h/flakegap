@@ -19,6 +19,26 @@ func TestArgsValidate(t *testing.T) {
 			exportNix:   true,
 		},
 		{
+			name:        "an S3 target store with an S3 manifest URL is valid",
+			targetStore: "s3://cache?region=eu-west-2",
+			manifestURL: "s3://raw/project.json?region=eu-west-2",
+			exportNix:   true,
+		},
+		{
+			name:        "a manifest URL with an unsupported scheme is rejected",
+			targetStore: "s3://cache?region=eu-west-2",
+			manifestURL: "ftp://example.com/project.json",
+			exportNix:   true,
+			expectedErr: true,
+		},
+		{
+			name:        "an S3 manifest URL without an object key is rejected",
+			targetStore: "s3://cache?region=eu-west-2",
+			manifestURL: "s3://raw",
+			exportNix:   true,
+			expectedErr: true,
+		},
+		{
 			name:        "a remote target store requires a manifest URL",
 			targetStore: "https://nexus.example.com/repository/nix",
 			exportNix:   true,

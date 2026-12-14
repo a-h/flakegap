@@ -25,6 +25,7 @@ type DockerClient interface {
 	ContainerWait(ctx context.Context, containerID string, options client.ContainerWaitOptions) client.ContainerWaitResult
 	ContainerLogs(ctx context.Context, containerID string, options client.ContainerLogsOptions) (client.ContainerLogsResult, error)
 	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
+	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 }
 
 // Runner runs the validate command in a container.
@@ -100,6 +101,15 @@ func (r Runner) Run(ctx context.Context, containerPlatform Platform, imageRef, c
 	if err != nil {
 		return fmt.Errorf("failed to create container: %w", err)
 	}
+	// The container is removed when the run ends, whether it succeeds, fails, or is cancelled, so that each run does
+	// not leave a stopped container behind. The removal uses a context without cancellation, so that it runs after a
+	// cancelled run.
+	defer func() {
+		_, removeErr := r.cli.ContainerRemove(context.WithoutCancel(ctx), cont.ID, client.ContainerRemoveOptions{Force: true})
+		if removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to remove container: %w", removeErr))
+		}
+	}()
 
 	// The wait context is cancelled if the container fails to start, so that the wait goroutine exits.
 	waitCtx, cancelWait := context.WithCancel(ctx)

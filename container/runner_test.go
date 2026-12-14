@@ -27,6 +27,7 @@ func TestRunnerRun(t *testing.T) {
 		expectedErr        string
 		expectedStdout     string
 		expectedStoppedIDs []string
+		expectedRemovedIDs []string
 	}{
 		{
 			name: "a zero exit status succeeds, and the pull output and logs are written to stdout",
@@ -35,7 +36,8 @@ func TestRunnerRun(t *testing.T) {
 				logs:         "built\n",
 				waitResponse: &container.WaitResponse{StatusCode: 0},
 			},
-			expectedStdout: "pulled\nbuilt\n",
+			expectedStdout:     "pulled\nbuilt\n",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
 			name: "a failed image pull is logged, and the container still runs",
@@ -44,28 +46,32 @@ func TestRunnerRun(t *testing.T) {
 				logs:         "built\n",
 				waitResponse: &container.WaitResponse{StatusCode: 0},
 			},
-			expectedStdout: "built\n",
+			expectedStdout:     "built\n",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
-			name: "a non-zero exit status returns an error",
+			name: "a non-zero exit status returns an error, and the container is removed",
 			cli: &fakeDockerClient{
 				waitResponse: &container.WaitResponse{StatusCode: 1},
 			},
-			expectedErr: "container exited with non-zero status: 1",
+			expectedErr:        "container exited with non-zero status: 1",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
 			name: "a wait response error returns an error",
 			cli: &fakeDockerClient{
 				waitResponse: &container.WaitResponse{Error: &container.WaitExitError{Message: "oom"}},
 			},
-			expectedErr: "container wait error: oom",
+			expectedErr:        "container wait error: oom",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
 			name: "a wait request error returns an error",
 			cli: &fakeDockerClient{
 				waitErr: errors.New("connection reset"),
 			},
-			expectedErr: "container wait error: connection reset",
+			expectedErr:        "container wait error: connection reset",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
 			name: "a log stream error returns an error",
@@ -73,7 +79,17 @@ func TestRunnerRun(t *testing.T) {
 				logsErr:      errors.New("no logs"),
 				waitResponse: &container.WaitResponse{StatusCode: 0},
 			},
-			expectedErr: "failed to get container logs: no logs",
+			expectedErr:        "failed to get container logs: no logs",
+			expectedRemovedIDs: []string{"container-id"},
+		},
+		{
+			name: "a remove error returns an error",
+			cli: &fakeDockerClient{
+				waitResponse: &container.WaitResponse{StatusCode: 0},
+				removeErr:    errors.New("container in use"),
+			},
+			expectedErr:        "failed to remove container: container in use",
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
 			name: "a create error returns an error",
@@ -89,13 +105,15 @@ func TestRunnerRun(t *testing.T) {
 			},
 			expectedErr:        "failed to start container: port in use",
 			expectedStoppedIDs: []string{"container-id"},
+			expectedRemovedIDs: []string{"container-id"},
 		},
 		{
-			name:               "a cancelled context stops the container",
+			name:               "a cancelled context stops and removes the container",
 			cli:                &fakeDockerClient{},
 			cancel:             true,
 			expectedErr:        "container wait cancelled: context canceled",
 			expectedStoppedIDs: []string{"container-id"},
+			expectedRemovedIDs: []string{"container-id"},
 		},
 	}
 	for _, tt := range tests {
@@ -123,6 +141,9 @@ func TestRunnerRun(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.expectedStoppedIDs, tt.cli.stoppedIDs); diff != "" {
 				t.Errorf("unexpected stopped containers:\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.expectedRemovedIDs, tt.cli.removedIDs); diff != "" {
+				t.Errorf("unexpected removed containers:\n%s", diff)
 			}
 		})
 	}
@@ -184,10 +205,12 @@ type fakeDockerClient struct {
 	logsErr      error
 	waitResponse *container.WaitResponse
 	waitErr      error
+	removeErr    error
 
 	pullOptions   client.ImagePullOptions
 	createOptions client.ContainerCreateOptions
 	stoppedIDs    []string
+	removedIDs    []string
 }
 
 func (f *fakeDockerClient) ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error) {
@@ -232,6 +255,11 @@ func (f *fakeDockerClient) ContainerLogs(ctx context.Context, containerID string
 func (f *fakeDockerClient) ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error) {
 	f.stoppedIDs = append(f.stoppedIDs, containerID)
 	return client.ContainerStopResult{}, nil
+}
+
+func (f *fakeDockerClient) ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	f.removedIDs = append(f.removedIDs, containerID)
+	return client.ContainerRemoveResult{}, f.removeErr
 }
 
 type fakeImagePullResponse struct {

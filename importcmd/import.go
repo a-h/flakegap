@@ -10,6 +10,7 @@ import (
 	"github.com/a-h/flakegap/importcmd/internal/archiveimporter"
 	"github.com/a-h/flakegap/importcmd/internal/binarycacheimporter"
 	"github.com/a-h/flakegap/nixcmd"
+	"github.com/a-h/flakegap/store"
 )
 
 type Args struct {
@@ -20,7 +21,7 @@ type Args struct {
 	// From is the URL of the binary cache that an export was uploaded to. When set, the import downloads the
 	// manifest at ManifestURL instead of extracting ImportFileName.
 	From string
-	// ManifestURL is the URL of the manifest uploaded by the export.
+	// ManifestURL is the http://, https://, s3://, or file:// URL of the manifest uploaded by the export.
 	ManifestURL string
 	// CodePath is the directory to copy the flake's source code to in an import from a binary cache.
 	CodePath string
@@ -38,6 +39,11 @@ func (a Args) Validate() error {
 	}
 	if a.From != "" && a.ManifestURL == "" {
 		errs = append(errs, fmt.Errorf("manifest-url is required when from is set"))
+	}
+	if a.ManifestURL != "" {
+		if err := store.ValidateURL(a.ManifestURL); err != nil {
+			errs = append(errs, fmt.Errorf("invalid manifest-url: %w", err))
+		}
 	}
 	if a.From != "" && a.CodePath == "" {
 		errs = append(errs, fmt.Errorf("code-path is required when from is set"))
@@ -76,7 +82,10 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 		if err != nil {
 			return fmt.Errorf("failed to get Nix configuration: %w", err)
 		}
-		selectedImporter = binarycacheimporter.New(log, args.From, args.ManifestURL, args.CodePath, config.NetrcFile, !args.NoCheckSigs)
+		selectedImporter, err = binarycacheimporter.New(ctx, log, args.From, args.ManifestURL, args.CodePath, config.NetrcFile, !args.NoCheckSigs)
+		if err != nil {
+			return err
+		}
 	}
 	return selectedImporter.Import(ctx)
 }

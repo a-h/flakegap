@@ -85,7 +85,13 @@ nix build
 
 ### Export to a binary cache
 
-Instead of writing a tarball, the export can copy the store paths to a Nix binary cache served over HTTP, such as a [Nexus](https://help.sonatype.com/repomanager3/nexus-repository-administration/formats/raw-repositories) raw hosted repository or [Depot](https://github.com/a-h/depot). The repository's contents are then transferred across the airgap to a repository on the other side.
+Instead of writing a tarball, the export can copy the store paths to a Nix binary cache in:
+
+- A [Nexus](https://help.sonatype.com/repomanager3/nexus-repository-administration/formats/raw-repositories) raw hosted repository.
+- A [Depot](https://github.com/a-h/depot) server.
+- An AWS S3 bucket, or a bucket of an S3-compatible service. See [Export to an S3 bucket](#export-to-an-s3-bucket).
+
+The repository's contents are then transferred across the airgap, to a repository on the other side, or to a disk. See [Import from a copy on disk](#import-from-a-copy-on-disk).
 
 Create a signing key once, and keep it. Use the same key for every export, because paths that are already in the binary cache are not uploaded or signed again.
 
@@ -107,10 +113,15 @@ The export:
 - Adds the flake's source code to the Nix store, and copies it to the binary cache. By default, the source code is a `git clone` of the repository, including the `.git` directory.
 - Signs each path with the key at `-signing-key`. Without `-signing-key`, flakegap does not sign the paths, and the import fails unless the binary cache server adds its own signature, as Depot does, or the import uses `-no-check-sigs`. See [Import from a binary cache](#import-from-a-binary-cache).
 - Copies flakegap for the target system to the binary cache.
-- Uploads the flakegap binary and the Nix installer next to the manifest with HTTP PUT requests, e.g. `https://nexus.example.com/repository/raw/flakegap-x86_64-linux` and `https://nexus.example.com/repository/raw/nix-2.36.0-x86_64-linux.tar.xz`, so that they can be downloaded on a machine without Nix. See [flakegap and the Nix installer](#flakegap-and-the-nix-installer).
-- Uploads a manifest to `-manifest-url` with an HTTP PUT request.
+- Uploads the flakegap binary next to the manifest, e.g. `https://nexus.example.com/repository/raw/flakegap-x86_64-linux`, so that it can be downloaded on a machine without Nix. See [flakegap and the Nix installer](#flakegap-and-the-nix-installer).
+- Uploads the Nix installer next to the manifest, e.g. `https://nexus.example.com/repository/raw/nix-2.36.0-x86_64-linux.tar.xz`.
+- Uploads a manifest to `-manifest-url`:
+  - With an HTTP PUT request for an `http://` or `https://` URL.
+  - As an S3 object for an `s3://` URL.
 
-A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, and the public key of the signing key:
+The manifest is uploaded last, so before it builds anything, the export writes `flakegap-write-check.txt` next to the manifest and reads it back. Missing credentials or permissions for the manifest URL fail the export at the start instead of at the end. The file is replaced by each export, and is not deleted, because the credentials may not allow deletes.
+
+A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, the public key of the signing key, and every store path in the export, which `flakegap check` uses:
 
 ```json
 {
@@ -121,7 +132,12 @@ A store path can only be found by its hash, so the import uses the manifest to f
     ]
   },
   "flakegap": "/nix/store/<hash>-flakegap",
-  "publicKey": "example-1:<public key>"
+  "publicKey": "example-1:<public key>",
+  "paths": [
+    "/nix/store/<hash>-app",
+    "/nix/store/<hash>-source",
+    "..."
+  ]
 }
 ```
 
@@ -140,6 +156,68 @@ machine nexus.example.com
 A Nexus raw hosted repository requires strict content type validation to be turned off, and a deployment policy that allows redeploying, because the manifest is replaced on each export. The manifest can be stored in the same raw repository as the binary cache, or in a separate one.
 
 To push to a Depot server that requires authentication, run `depot proxy` and use the proxy's local address. Depot serves the binary cache under `/nix` and raw files under `/raw/<repository>/`, e.g. `-target-store http://localhost:43407/nix -manifest-url http://localhost:43407/raw/flakegap/project.json`.
+
+#### Export to an S3 bucket
+
+The target store and the manifest can be in an AWS S3 bucket, or in a bucket of an S3-compatible service such as SeaweedFS or Ceph. Nix writes the binary cache with its S3 binary cache store, and flakegap uploads the manifest, the flakegap binary, and the Nix installer as objects.
+
+```bash
+flakegap export \
+  -target-store 's3://example-nix-cache?region=eu-west-2' \
+  -manifest-url 's3://example-flakegap/project.json?region=eu-west-2' \
+  -signing-key signing.key
+```
+
+An `s3://<bucket>/<key>` manifest URL takes the same parameters as a [Nix S3 store URL](https://nix.dev/manual/nix/latest/store/types/s3-binary-cache-store), with the same defaults:
+
+- `region`: the region of the bucket, `us-east-1` by default.
+- `endpoint`: the host name of an S3-compatible service, e.g. `s3.internal.example.com`.
+- `scheme`: `https` by default, or `http`.
+- `profile`: the AWS configuration profile to read credentials from.
+- `addressing-style`: `auto` by default, `path`, or `virtual`. `auto` uses path-style addressing for a custom endpoint, and for a bucket name that contains dots.
+
+Other parameters, such as `compression`, are ignored, so the manifest URL can use the same parameters as the target store URL. The manifest can be in the same bucket as the binary cache, or in a separate one.
+
+Nix and flakegap read S3 credentials from the AWS credential chain: the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables, `~/.aws/credentials`, `~/.aws/config`, or an instance role. The netrc file is not used for S3.
+
+For an S3-compatible service:
+
+```bash
+flakegap export \
+  -target-store 's3://nix?endpoint=s3.internal.example.com' \
+  -manifest-url 's3://raw/project.json?endpoint=s3.internal.example.com' \
+  -signing-key signing.key
+```
+
+On the airgapped machine, import with the same kind of URLs, e.g. `flakegap import -from 's3://nix?endpoint=s3.internal.example.com' -manifest-url 's3://raw/project.json?endpoint=s3.internal.example.com'`, and add the `s3://` URL to `extra-substituters`. Download the flakegap binary and the Nix installer from next to the manifest with an S3 client, e.g. `aws s3 cp --endpoint-url https://s3.internal.example.com s3://raw/flakegap-x86_64-linux flakegap`.
+
+#### Import from a copy on disk
+
+A binary cache is a directory of files, so a copy of the bucket on a disk is a `file://` binary cache. To copy the buckets of the S3 example to a disk:
+
+```bash
+aws s3 sync s3://example-nix-cache /mnt/disk/nix
+aws s3 sync s3://example-flakegap /mnt/disk/raw
+```
+
+On the airgapped machine, check that every file was copied, then import from the disk:
+
+```bash
+flakegap check -from file:///mnt/disk/nix -manifest-url file:///mnt/disk/raw/project.json
+flakegap import -from file:///mnt/disk/nix -manifest-url file:///mnt/disk/raw/project.json
+```
+
+The same works for a copy of a Nexus or Depot repository. File permissions, symbolic links, and executable bits are stored inside the compressed NAR files, so a copy with a tool that does not keep them, such as Windows Explorer, does not change the imported paths. The flakegap binary next to the manifest is not in a NAR file, so run `chmod +x` on it after a copy.
+
+#### Check an export
+
+`flakegap check` checks that the files of every store path in the manifest are in a binary cache, or in a copy of one, without downloading the NAR files. For each store path, it downloads the narinfo file, and compares the size of the NAR file, from an HTTP HEAD request, an S3 HeadObject request, or the file system, with the size in the narinfo file. A missing narinfo file, a missing NAR file, or a NAR file of the wrong size is reported, and the command exits with a non-zero status.
+
+```bash
+flakegap check -from file:///mnt/disk/nix -manifest-url file:///mnt/disk/raw/project.json
+```
+
+Run it after each copy, for example before a disk is taken into the airgapped environment, and again on the other side. Nix checks the hash and signature of each NAR file on import, so `flakegap check` does not.
 
 #### Import from a binary cache
 
@@ -187,6 +265,12 @@ flakegap validate
 ```
 
 The validation runs in a Linux container without network access. It imports the export, builds each output, and starts each development shell as an interactive shell with `nix develop`. Use `-develop-command` to also run a command in each interactive shell, for example to build the software with its tools. The command runs without network access.
+
+Set `-platform` to the architecture of the export, e.g. `-platform arm64` for an export with `-architecture aarch64`. The default is `amd64`.
+
+The export is extracted to a temporary directory in the home directory, which Docker Desktop and colima share with their virtual machine, so that it can be mounted into the container. Set `-temporary-path` to use another directory.
+
+flakegap connects to the Docker host in `DOCKER_HOST`, or to the Docker host of the current Docker context, as selected with `docker context use` or `DOCKER_CONTEXT`, in the same way as the `docker` CLI.
 
 ### Manual validation
 
@@ -345,17 +429,21 @@ nix develop
 
 ### docker-build-local
 
-Requires Linux. Mac users should use `docker pull ghcr.io/a-h/flakegap:latest` instead.
+Builds the Docker image for the architecture of the Docker host, and tags it as `ghcr.io/a-h/flakegap:local`. Requires Nix that can build for Linux, such as Nix on Linux, or Determinate Nix on macOS.
 
 ```bash
-nix build ".#packages.x86_64-linux.docker-image"
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64 | arm64) nixarch=aarch64 ;;
+  *) nixarch=x86_64 ;;
+esac
+nix build ".#packages.$nixarch-linux.docker-image"
 docker load < result
 docker tag ghcr.io/a-h/flakegap:latest ghcr.io/a-h/flakegap:local
 ```
 
 ### docker-build-local-amd64
 
-Requires Linux. Mac users should use `docker pull ghcr.io/a-h/flakegap:latest` instead.
+Requires Nix that can build for Linux, such as Nix on Linux, or Determinate Nix on macOS.
 
 ```bash
 nix build ".#packages.x86_64-linux.docker-image"
@@ -365,7 +453,7 @@ docker tag ghcr.io/a-h/flakegap:latest ghcr.io/a-h/flakegap:local
 
 ### docker-build-local-arm64
 
-Requires Linux. Mac users should use `docker pull ghcr.io/a-h/flakegap:latest` instead.
+Requires Nix that can build for Linux, such as Nix on Linux, or Determinate Nix on macOS.
 
 ```bash
 nix build ".#packages.aarch64-linux.docker-image"
@@ -411,21 +499,26 @@ docker run -it --rm --network=none --entrypoint=/bin/bash -v $PWD:/code:Z -v $PW
 
 ### test
 
+Exports `testproject` for the architecture of the Docker host, and validates the export in the `ghcr.io/a-h/flakegap:local` image built by `docker-build-local`. `testproject` is a subdirectory of this repository, so the export copies the directory instead of cloning a git repository.
+
 dir: testproject
 
 ```bash
-echo "Testing Nix build..."
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64 | arm64) nixarch=aarch64 platform=arm64 ;;
+  *) nixarch=x86_64 platform=amd64 ;;
+esac
 echo "Exporting Flake requirements..."
-nix run .#default -- export
+nix run ..#default -- export -use-filesystem-copy -architecture "$nixarch"
 echo "Validating Flake requirements..."
-nix run .#default -- validate -image ghcr.io/a-h/flakegap:local
+nix run ..#default -- validate -platform "$platform" -image ghcr.io/a-h/flakegap:local
 ```
 
 ### services-run
 
-Starts the binary cache servers used by `test-depot` and `test-nexus`: a Depot server on port 43408, and a Sonatype Nexus Repository Community Edition container on port 48081. Each run starts with empty servers, and a new test signing key in `.services/signing.key`. Nexus requires Docker.
+Starts the binary cache servers used by `test-depot`, `test-nexus`, and `test-s3`: a Depot server on port 43408, a SeaweedFS S3 server on port 43410, and a Sonatype Nexus Repository Community Edition container on port 48081. Each run starts with empty servers, and a new test signing key in `.services/signing.key`. Nexus requires Docker.
 
-Nexus refuses uploads until its End User License Agreement is accepted, so `services-run` accepts the agreement at https://links.sonatype.com/products/nxrm/ce-eula in the container. To start Depot only, run `process-compose up depot`.
+Nexus refuses uploads until its End User License Agreement is accepted, so `services-run` accepts the agreement at https://links.sonatype.com/products/nxrm/ce-eula in the container. To start Depot only, run `process-compose up depot`. To start SeaweedFS only, run `process-compose up seaweedfs`.
 
 ```bash
 process-compose up
@@ -435,6 +528,7 @@ process-compose up
 
 Exports `testproject` to the Depot server started by `services-run`, and runs the checks in `testproject/remote/remote_test.go`:
 
+- `flakegap check` finds every file of the export in the binary cache.
 - The flakegap binary and the Nix installer can be downloaded from next to the manifest.
 - An import into an empty store fails when the signing key is not trusted.
 - An import into an empty store with `-no-check-sigs` succeeds when the signing key is not trusted.
@@ -453,23 +547,46 @@ Exports `testproject` to the Nexus container started by `services-run`, with the
 go test -tags integration -timeout 60m -run 'TestExportToBinaryCache/nexus' ./testproject/remote
 ```
 
+### test-s3
+
+Exports `testproject` to the SeaweedFS server started by `services-run`, with the binary cache in the `nix` bucket and the manifest in the `raw` bucket, and runs the same checks as `test-depot`. It also checks that:
+
+- An export with the wrong S3 credentials fails before it builds anything.
+- A copy of both buckets on disk, made with `aws s3 sync`, passes `flakegap check`, and can be imported with `file://` URLs.
+- `flakegap check` reports a NAR file that is deleted from the copy on disk.
+
+```bash
+go test -tags integration -timeout 60m -run 'TestExportToBinaryCache/s3' ./testproject/remote
+```
+
 ### test-local-export
+
+Exports `testproject` with `go run`, for the architecture of the Docker host.
 
 dir: testproject
 
 ```bash
-echo "Testing Go build without Nix..."
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64 | arm64) nixarch=aarch64 ;;
+  *) nixarch=x86_64 ;;
+esac
 echo "Exporting Flake requirements..."
-go run ../cmd/flakegap export
+go run ../cmd/flakegap export -use-filesystem-copy -architecture "$nixarch"
 ```
 
 ### test-local-validate
 
+Validates the export written by `test-local-export` in the `ghcr.io/a-h/flakegap:local` image built by `docker-build-local`.
+
 dir: testproject
 
 ```bash
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64 | arm64) platform=arm64 ;;
+  *) platform=amd64 ;;
+esac
 echo "Validating Flake requirements..."
-go run ../cmd/flakegap validate -image ghcr.io/a-h/flakegap:local
+go run ../cmd/flakegap validate -platform "$platform" -image ghcr.io/a-h/flakegap:local
 ```
 
 ### test-ubuntu

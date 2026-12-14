@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/a-h/flakegap/archive"
+	"github.com/a-h/flakegap/export/internal/exported"
 	"github.com/a-h/flakegap/nixcmd"
 	"github.com/dustin/go-humanize"
 	"github.com/nix-community/go-nix/pkg/narinfo"
@@ -23,29 +24,38 @@ type Exporter struct {
 	log            *slog.Logger
 	codeDir        string
 	workDir        string
-	refs           []string
 	exportFileName string
 }
 
-// New creates an Exporter that archives workDir to exportFileName. refs are the flake outputs that were copied to
-// the binary cache store in workDir, which are built in codeDir.
-func New(log *slog.Logger, codeDir, workDir string, refs []string, exportFileName string) Exporter {
+// New creates an Exporter that archives workDir to exportFileName. Flake outputs are built in codeDir.
+func New(log *slog.Logger, codeDir, workDir, exportFileName string) Exporter {
 	return Exporter{
 		log:            log,
 		codeDir:        codeDir,
 		workDir:        workDir,
-		refs:           refs,
 		exportFileName: exportFileName,
 	}
 }
 
-// Export copies the result of each flake output to the outputs directory, and archives the working directory.
-func (exporter Exporter) Export(ctx context.Context) (err error) {
+// CheckAccess creates and removes a file in the directory of the export file, so that a directory that cannot be
+// written is found before the export, instead of when the tarball is written at the end.
+func (exporter Exporter) CheckAccess(ctx context.Context) (err error) {
+	dir := filepath.Dir(exporter.exportFileName)
+	f, err := os.CreateTemp(dir, ".flakegap-write-check-*")
+	if err != nil {
+		return fmt.Errorf("failed to write to the directory of the export file %q: %w", dir, err)
+	}
+	return errors.Join(f.Close(), os.Remove(f.Name()))
+}
+
+// Export copies the result of each flake output in c to the outputs directory, and archives the working directory,
+// which contains the binary cache store, the source code, flakegap, and the Nix installer.
+func (exporter Exporter) Export(ctx context.Context, c exported.Contents) (err error) {
 	outputsDir := filepath.Join(exporter.workDir, "outputs")
 	if err = os.RemoveAll(outputsDir); err != nil {
 		return fmt.Errorf("failed to remove existing outputs directory: %w", err)
 	}
-	for _, ref := range exporter.refs {
+	for _, ref := range c.Refs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

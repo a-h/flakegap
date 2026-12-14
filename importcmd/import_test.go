@@ -14,6 +14,15 @@ func TestArgsValidate(t *testing.T) {
 			args: Args{From: "https://nexus.example.com/repository/nix", ManifestURL: "https://nexus.example.com/repository/raw/project.json", CodePath: "code"},
 		},
 		{
+			name: "an import from an S3 binary cache with an S3 manifest URL is valid",
+			args: Args{From: "s3://cache?region=eu-west-2", ManifestURL: "s3://raw/project.json?region=eu-west-2", CodePath: "code"},
+		},
+		{
+			name:        "a manifest URL with an unsupported scheme is rejected",
+			args:        Args{From: "s3://cache?region=eu-west-2", ManifestURL: "ftp://example.com/project.json", CodePath: "code"},
+			expectedErr: true,
+		},
+		{
 			name:        "an import from a binary cache requires a manifest URL",
 			args:        Args{From: "https://nexus.example.com/repository/nix", CodePath: "code"},
 			expectedErr: true,

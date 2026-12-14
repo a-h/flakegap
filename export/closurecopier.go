@@ -38,37 +38,54 @@ func newClosureCopier(log *slog.Logger, codeDir, targetStore, buildInputs string
 	}
 }
 
-// Copy copies the derivations and outputs of ref, and the outputs of its build inputs, to the target store.
-func (c closureCopier) Copy(ctx context.Context, ref string) (realisedPathCount int, err error) {
+// Copy copies the derivations and outputs of ref, and the outputs of its build inputs, to the target store. It
+// returns the number of build input outputs, and every store path that it copied.
+func (c closureCopier) Copy(ctx context.Context, ref string) (realisedPathCount int, paths []string, err error) {
 	// nix copy --to file://$PWD/nix-export/nix-store --derivation <ref>
 	if err = nixcmd.CopyTo(os.Stdout, os.Stderr, c.codeDir, c.targetStore, true, ref); err != nil {
-		return 0, fmt.Errorf("failed to copy derivation: %w", err)
+		return 0, nil, fmt.Errorf("failed to copy derivation: %w", err)
 	}
 	// nix copy --to file://$PWD/nix-export/nix-store <ref>
 	if err = nixcmd.CopyTo(os.Stdout, os.Stderr, c.codeDir, c.targetStore, false, ref); err != nil {
-		return 0, fmt.Errorf("failed to copy path: %w", err)
+		return 0, nil, fmt.Errorf("failed to copy path: %w", err)
 	}
+	// nix path-info --recursive --derivation <ref>
+	derivationPaths, err := nixcmd.PathInfo(os.Stdout, os.Stderr, c.codeDir, true, true, ref)
+	if err != nil {
+		return 0, nil, fmt.Errorf("failed to list the copied derivations: %w", err)
+	}
+	// nix path-info --recursive <ref>
+	outputPaths, err := nixcmd.PathInfo(os.Stdout, os.Stderr, c.codeDir, true, false, ref)
+	if err != nil {
+		return 0, nil, fmt.Errorf("failed to list the copied paths: %w", err)
+	}
+	paths = append(derivationPaths, outputPaths...)
 
 	drvs, err := c.findBuildInputs(ctx, ref)
 	if err != nil {
-		return 0, fmt.Errorf("failed to find build inputs: %w", err)
+		return 0, nil, fmt.Errorf("failed to find build inputs: %w", err)
 	}
 	if len(drvs) == 0 {
-		return 0, nil
+		return 0, paths, nil
 	}
 	// nix-store --realise /nix/store/<hash>-<name>.drv!out,dev ...
 	realisedPaths, err := nixcmd.NixStoreRealise(os.Stdout, os.Stderr, c.targetStore, drvs)
 	if err != nil {
-		return 0, fmt.Errorf("failed to realise derivations: %w", err)
+		return 0, nil, fmt.Errorf("failed to realise derivations: %w", err)
 	}
 	if len(realisedPaths) == 0 {
-		return 0, nil
+		return 0, paths, nil
 	}
 	// nix copy --to file://$PWD/nix-export/nix-store $paths_from_previous_command
 	if err = nixcmd.CopyTo(os.Stdout, os.Stderr, c.codeDir, c.targetStore, false, realisedPaths...); err != nil {
-		return 0, fmt.Errorf("failed to copy realised paths: %w", err)
+		return 0, nil, fmt.Errorf("failed to copy realised paths: %w", err)
 	}
-	return len(realisedPaths), nil
+	// nix path-info --recursive $paths_from_previous_command
+	realisedClosure, err := nixcmd.PathInfo(os.Stdout, os.Stderr, c.codeDir, true, false, realisedPaths...)
+	if err != nil {
+		return 0, nil, fmt.Errorf("failed to list the copied build inputs: %w", err)
+	}
+	return len(realisedPaths), append(paths, realisedClosure...), nil
 }
 
 func (c closureCopier) findBuildInputs(ctx context.Context, ref string) (drvs []string, err error) {
