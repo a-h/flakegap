@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nix-community/go-nix/pkg/narinfo"
+	"github.com/a-h/flakegap/narinfo"
 )
 
 // sortStorePathsByDependency reads all narinfo files from a Nix binary cache
@@ -52,10 +52,10 @@ func sortStorePathsByDependency(cacheDir string) (paths []string, err error) {
 	return topoSortPaths(storePathToPrerequisites)
 }
 
-func parseNarinfo(path string) (ni *narinfo.NarInfo, err error) {
+func parseNarinfo(path string) (ni narinfo.NarInfo, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return ni, err
 	}
 	defer f.Close()
 	return narinfo.Parse(f)

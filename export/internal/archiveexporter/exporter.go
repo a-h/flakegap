@@ -15,7 +15,7 @@ import (
 	"github.com/a-h/flakegap/export/internal/exported"
 	"github.com/a-h/flakegap/nixcmd"
 	"github.com/dustin/go-humanize"
-	"github.com/nix-community/go-nix/pkg/narinfo"
+	"github.com/a-h/flakegap/narinfo"
 )
 
 // Exporter writes an export to a tarball. The tarball contains the working directory: the file:// binary cache

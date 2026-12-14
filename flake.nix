@@ -129,7 +129,7 @@
           src = gitignore.lib.gitignoreSource ./.;
           go = pkgs.go;
           subPackages = [ "cmd/${name}" ];
-          vendorHash = "sha256-0r7Txh4RI39asJwM3yqnjFJ7evgyNU6RzcaymzmYEx0=";
+          vendorHash = "sha256-AaOzcJ6fbmsBWioQGIeYn/SiyE5ZN13wIpqf+ofXPBs=";
           goSum = ./go.sum;
           env = {
             CGO_ENABLED = "0";

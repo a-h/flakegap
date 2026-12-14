@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/a-h/flakegap/store"
-	"github.com/nix-community/go-nix/pkg/narinfo"
+	"github.com/a-h/flakegap/narinfo"
 )
 
 const maxNarinfoBytes = 1_000_000
