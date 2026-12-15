@@ -1,0 +1,133 @@
+{
+  "inventory": {
+    "devShells": {
+      "doc": "The `devShells` flake output contains derivations that provide a development environment for `nix develop`.\n",
+      "output": {
+        "children": {
+          "aarch64-darwin": {
+            "children": {
+              "default": {
+                "derivation": {
+                  "name": "nix-shell"
+                },
+                "forSystems": [
+                  "aarch64-darwin"
+                ],
+                "shortDescription": "",
+                "what": "development environment"
+              }
+            }
+          },
+          "aarch64-linux": {
+            "children": {
+              "default": {
+                "derivation": {
+                  "name": "nix-shell"
+                },
+                "forSystems": [
+                  "aarch64-linux"
+                ],
+                "shortDescription": "",
+                "what": "development environment"
+              }
+            }
+          },
+          "x86_64-linux": {
+            "children": {
+              "default": {
+                "derivation": {
+                  "name": "nix-shell"
+                },
+                "forSystems": [
+                  "x86_64-linux"
+                ],
+                "shortDescription": "",
+                "what": "development environment"
+              }
+            }
+          }
+        }
+      }
+    },
+    "packages": {
+      "doc": "The `packages` flake output contains packages that can be added to a shell using `nix shell`.\n",
+      "output": {
+        "children": {
+          "aarch64-darwin": {
+            "children": {
+              "app-docker-image": {
+                "derivation": {
+                  "name": "docker-image-testproject.tar.gz"
+                },
+                "forSystems": [
+                  "aarch64-darwin"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              },
+              "default": {
+                "derivation": {
+                  "name": "testproject-0.0.1"
+                },
+                "forSystems": [
+                  "aarch64-darwin"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              }
+            }
+          },
+          "aarch64-linux": {
+            "children": {
+              "app-docker-image": {
+                "derivation": {
+                  "name": "docker-image-testproject.tar.gz"
+                },
+                "forSystems": [
+                  "aarch64-linux"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              },
+              "default": {
+                "derivation": {
+                  "name": "testproject-0.0.1"
+                },
+                "forSystems": [
+                  "aarch64-linux"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              }
+            }
+          },
+          "x86_64-linux": {
+            "children": {
+              "app-docker-image": {
+                "derivation": {
+                  "name": "docker-image-testproject.tar.gz"
+                },
+                "forSystems": [
+                  "x86_64-linux"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              },
+              "default": {
+                "derivation": {
+                  "name": "testproject-0.0.1"
+                },
+                "forSystems": [
+                  "x86_64-linux"
+                ],
+                "shortDescription": "",
+                "what": "package"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version": 2
+}

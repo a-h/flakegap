@@ -2,6 +2,8 @@ package nixcmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -9,123 +11,50 @@ import (
 
 func TestFlakeShowDerivations(t *testing.T) {
 	tests := []struct {
-		input        string
-		architecture string
-		platform     string
-		expected     []string
+		name     string
+		file     string
+		expected []string
 	}{
 		{
-			input: `{
-	  "packages": {
-	    "aarch64-darwin": {
-	      "default": {}
-	    },
-	    "aarch64-linux": {
-	      "default": {
-	        "name": "github-runner-manager",
-	        "type": "derivation"
-	      }
-	    },
-	    "x86_64-darwin": {
-	      "default": {
-	        "name": "github-runner-manager",
-	        "type": "derivation"
-	      }
-	    },
-	    "x86_64-linux": {
-	      "default": {
-	        "name": "github-runner-manager",
-	        "type": "derivation"
-	      }
-	    }
-	  },
-	  "vms": {
-	    "type": "unknown"
-	  }
-	}`,
-			architecture: "x86_64",
-			platform:     "linux",
+			name: "derivations for the target system are found, and outputs of unknown type are skipped",
+			file: "package-with-unknown-output.json",
 			expected: []string{
 				".#packages.x86_64-linux.default",
 			},
 		},
 		{
-			input: `{
-  "devShells": {
-    "aarch64-darwin": {
-      "default": {
-        "name": "nix-shell",
-        "type": "derivation"
-      }
-    },
-    "aarch64-linux": {
-      "default": {
-        "name": "nix-shell",
-        "type": "derivation"
-      }
-    },
-    "x86_64-darwin": {
-      "default": {
-        "name": "nix-shell",
-        "type": "derivation"
-      }
-    },
-    "x86_64-linux": {
-      "default": {
-        "name": "nix-shell",
-        "type": "derivation"
-      }
-    }
-  },
-  "packages": {
-    "aarch64-darwin": {
-      "default": {},
-      "docker-image": {}
-    },
-    "aarch64-linux": {
-      "default": {},
-      "docker-image": {}
-    },
-    "x86_64-darwin": {
-      "default": {
-        "name": "app",
-        "type": "derivation"
-      },
-      "docker-image": {
-        "name": "docker-image-app.tar.gz",
-        "type": "derivation"
-      }
-    },
-    "x86_64-linux": {
-      "default": {
-        "name": "app",
-        "type": "derivation"
-      },
-      "docker-image": {
-        "name": "docker-image-app.tar.gz",
-        "type": "derivation"
-      }
-    }
-  }
-}`,
-			architecture: "x86_64",
-			platform:     "linux",
+			name: "packages and development shells for the target system are found",
+			file: "packages-and-devshells.json",
 			expected: []string{
 				".#devShells.x86_64-linux.default",
 				".#packages.x86_64-linux.default",
 				".#packages.x86_64-linux.docker-image",
 			},
 		},
+		{
+			name: "derivations in the flake schemas inventory format of Determinate Nix are found",
+			file: "determinate-nix-inventory.json",
+			expected: []string{
+				".#devShells.x86_64-linux.default",
+				".#packages.x86_64-linux.app-docker-image",
+				".#packages.x86_64-linux.default",
+			},
+		},
 	}
-	for _, test := range tests {
-		var fso FlakeShowOutput
-		err := json.Unmarshal([]byte(test.input), &fso)
-		if err != nil {
-			t.Fatalf("failed to unmarshal json: %v", err)
-		}
-		actual := fso.Derivations(test.architecture, test.platform)
-		if diff := cmp.Diff(test.expected, actual); diff != "" {
-			t.Error(diff)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input, err := os.ReadFile(filepath.Join("testdata", "flakeshow", tt.file))
+			if err != nil {
+				t.Fatalf("failed to read test data: %v", err)
+			}
+			var fso FlakeShowOutput
+			if err = json.Unmarshal(input, &fso); err != nil {
+				t.Fatalf("failed to unmarshal json: %v", err)
+			}
+			actual := fso.Derivations("x86_64", "linux")
+			if diff := cmp.Diff(tt.expected, actual); diff != "" {
+				t.Error(diff)
+			}
+		})
 	}
 }

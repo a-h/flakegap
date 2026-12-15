@@ -1,0 +1,58 @@
+{
+  "devShells": {
+    "aarch64-darwin": {
+      "default": {
+        "name": "nix-shell",
+        "type": "derivation"
+      }
+    },
+    "aarch64-linux": {
+      "default": {
+        "name": "nix-shell",
+        "type": "derivation"
+      }
+    },
+    "x86_64-darwin": {
+      "default": {
+        "name": "nix-shell",
+        "type": "derivation"
+      }
+    },
+    "x86_64-linux": {
+      "default": {
+        "name": "nix-shell",
+        "type": "derivation"
+      }
+    }
+  },
+  "packages": {
+    "aarch64-darwin": {
+      "default": {},
+      "docker-image": {}
+    },
+    "aarch64-linux": {
+      "default": {},
+      "docker-image": {}
+    },
+    "x86_64-darwin": {
+      "default": {
+        "name": "app",
+        "type": "derivation"
+      },
+      "docker-image": {
+        "name": "docker-image-app.tar.gz",
+        "type": "derivation"
+      }
+    },
+    "x86_64-linux": {
+      "default": {
+        "name": "app",
+        "type": "derivation"
+      },
+      "docker-image": {
+        "name": "docker-image-app.tar.gz",
+        "type": "derivation"
+      }
+    }
+  }
+}
