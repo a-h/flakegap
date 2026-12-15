@@ -524,7 +524,7 @@ docker run -it --rm --network=none --entrypoint=/bin/bash -v $PWD:/code:Z -v $PW
 
 ### test
 
-Exports `testproject` for the architecture of the Docker host, and validates the export in the `ghcr.io/a-h/flakegap:local` image built by `docker-build-local`. `testproject` is a subdirectory of this repository, so the export copies the directory instead of cloning a git repository.
+Exports `testproject` for the architecture of the Docker host, and validates the export in the `ghcr.io/a-h/flakegap:local` image built by `docker-build-local`. `testproject` is a subdirectory of this repository, so the export copies the directory instead of cloning a git repository. The flakegap binary in the export is built from the working tree, because the tag of the version in `.version` is pushed after the tests pass.
 
 dir: testproject
 
@@ -534,7 +534,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   *) nixarch=x86_64 platform=amd64 ;;
 esac
 echo "Exporting Flake requirements..."
-nix run ..#default -- export -use-filesystem-copy -architecture "$nixarch"
+nix run ..#default -- export -use-filesystem-copy -architecture "$nixarch" -flakegap-ref "$(cd .. && pwd)"
 echo "Validating Flake requirements..."
 nix run ..#default -- validate -platform "$platform" -image ghcr.io/a-h/flakegap:local
 ```
