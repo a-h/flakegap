@@ -13,4 +13,7 @@ type Contents struct {
 	// SetupFiles are the paths of the flakegap binary and the Nix installer in the working directory, or empty if the
 	// export does not include them.
 	SetupFiles []string
+	// SBOMs are the paths of the software bills of materials of the outputs in the sbom directory of the working
+	// directory, or empty if the export does not include them.
+	SBOMs []string
 }

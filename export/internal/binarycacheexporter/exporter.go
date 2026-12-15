@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,8 +89,9 @@ func (exporter Exporter) CheckAccess(ctx context.Context) (err error) {
 	return nil
 }
 
-// Export copies the source code and flakegap to the binary cache, uploads the flakegap binary and the Nix installer,
-// and uploads the manifest. The flake outputs and build inputs in c are already in the binary cache.
+// Export copies the source code and flakegap to the binary cache, uploads the flakegap binary and the Nix installer
+// next to the manifest, uploads the SBOMs to the sbom directory next to the manifest, and uploads the manifest. The
+// flake outputs and build inputs in c are already in the binary cache.
 func (exporter Exporter) Export(ctx context.Context, c exported.Contents) (err error) {
 	exporter.log.Info("Copying source code to target", slog.String("target", exporter.storeURL))
 	// nix-store --add ./source
@@ -133,26 +135,34 @@ func (exporter Exporter) Export(ctx context.Context, c exported.Contents) (err e
 	if err != nil {
 		return fmt.Errorf("failed to list the store paths of the source code and flakegap: %w", err)
 	}
-	m := manifest.New(sourcePath, refToOutputs, c.FlakegapStorePath, publicKey, append(slices.Clone(c.Paths), addedPaths...))
-
 	for _, file := range c.SetupFiles {
-		if err = exporter.uploadFile(ctx, file); err != nil {
+		if err = exporter.uploadFile(ctx, file, filepath.Base(file)); err != nil {
 			return err
 		}
 	}
+	var sboms []string
+	for _, file := range c.SBOMs {
+		name := path.Join("sbom", filepath.Base(file))
+		if err = exporter.uploadFile(ctx, file, name); err != nil {
+			return err
+		}
+		sboms = append(sboms, name)
+	}
+	m := manifest.New(sourcePath, refToOutputs, c.FlakegapStorePath, publicKey, append(slices.Clone(c.Paths), addedPaths...), sboms)
+
 	exporter.log.Info("Uploading manifest", slog.String("url", exporter.manifestURL), slog.String("source", m.Source), slog.String("publicKey", m.PublicKey))
 	return manifest.NewClient(exporter.Files).Put(ctx, exporter.manifestURL, m)
 }
 
-// uploadFile uploads the file at path to the directory of the manifest URL.
-func (exporter Exporter) uploadFile(ctx context.Context, path string) (err error) {
-	u, err := store.ResolveSiblingURL(exporter.manifestURL, filepath.Base(path))
+// uploadFile uploads the file at filePath to name, relative to the directory of the manifest URL.
+func (exporter Exporter) uploadFile(ctx context.Context, filePath, name string) (err error) {
+	u, err := store.ResolveSiblingURL(exporter.manifestURL, name)
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(filePath)
 	if err != nil {
-		return fmt.Errorf("failed to open %q: %w", path, err)
+		return fmt.Errorf("failed to open %q: %w", filePath, err)
 	}
 	defer f.Close()
 	exporter.log.Info("Uploading file", slog.String("url", u))

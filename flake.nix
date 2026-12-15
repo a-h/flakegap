@@ -185,6 +185,10 @@
             pkgs = pkgs;
             version = versionFileContents;
           };
+          # flakegap export -sbom builds sbomnix from this flake, so that the SBOMs are created by a known version. It
+          # comes from nixpkgs without the overlay, because the overlay replaces the version attribute, which a
+          # dependency of sbomnix takes as an argument.
+          sbomnix = nixpkgs.legacyPackages.${system}.sbomnix;
         }
         // (
           if pkgs.stdenv.hostPlatform.isLinux then

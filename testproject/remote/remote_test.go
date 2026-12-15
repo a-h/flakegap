@@ -6,18 +6,23 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/a-h/flakegap/store"
+	"github.com/a-h/flakegap/manifest"
 	"github.com/a-h/flakegap/netrc"
 	"github.com/a-h/flakegap/nixcmd"
+	"github.com/a-h/flakegap/store"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -104,6 +109,10 @@ func TestExportToBinaryCache(t *testing.T) {
 				"-manifest-url", tt.manifestURL,
 				"-signing-key", signingKey,
 				"-nix-version", nixVersion,
+				"-sbom",
+				// sbomnix is built from the flakegap flake, so the working tree is used, because a published version
+				// may not have the sbomnix package.
+				"-flakegap-ref", repo,
 			}
 
 			var firstExport string
@@ -120,6 +129,26 @@ func TestExportToBinaryCache(t *testing.T) {
 			t.Run("a check finds every file of the export in the binary cache", func(t *testing.T) {
 				if output, err := runCommand(dir, []string{"NIX_CONFIG=" + nixConfig}, flakegap, "check", "-from", tt.cacheURL, "-manifest-url", tt.manifestURL); err != nil {
 					t.Errorf("check failed: %v\n%s", err, output)
+				}
+			})
+
+			t.Run("the manifest lists a runtime and a build time SBOM of each output, which can be downloaded", func(t *testing.T) {
+				manifestPath := filepath.Join(dir, "manifest.json")
+				downloadFile(t, credentials, tt.manifestURL, "testproject.json", manifestPath)
+				m := readManifest(t, manifestPath)
+				var expected []string
+				for _, ref := range slices.Sorted(maps.Keys(m.Outputs)) {
+					name := "sbom/" + strings.TrimPrefix(ref, ".#")
+					for _, scope := range []string{"runtime", "buildtime"} {
+						expected = append(expected, name+"."+scope+".cdx.json", name+"."+scope+".spdx.json", name+"."+scope+".csv")
+					}
+				}
+				slices.Sort(expected)
+				if diff := cmp.Diff(expected, slices.Sorted(slices.Values(m.SBOMs))); diff != "" {
+					t.Errorf("unexpected SBOMs:\n%s", diff)
+				}
+				for _, name := range m.SBOMs {
+					downloadFile(t, credentials, tt.manifestURL, name, filepath.Join(dir, path.Base(name)))
 				}
 			})
 
@@ -375,6 +404,20 @@ func downloadFile(t *testing.T, credentials netrc.Netrc, manifestURL, name, path
 	if err = f.Close(); err != nil {
 		t.Fatalf("failed to write %q: %v", path, err)
 	}
+}
+
+// readManifest reads the manifest at path.
+func readManifest(t *testing.T, path string) (m manifest.Manifest) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("failed to open manifest: %v", err)
+	}
+	defer f.Close()
+	if err = json.NewDecoder(f).Decode(&m); err != nil {
+		t.Fatalf("failed to decode manifest: %v", err)
+	}
+	return m
 }
 
 // readFileHashes returns the SHA-256 hash of each file, and the target of each symbolic link, in dir, keyed by

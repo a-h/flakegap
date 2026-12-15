@@ -19,6 +19,7 @@ import (
 	"github.com/a-h/flakegap/export/internal/buildinputs"
 	"github.com/a-h/flakegap/export/internal/exported"
 	"github.com/a-h/flakegap/export/internal/nixinstaller"
+	"github.com/a-h/flakegap/export/internal/sbomgenerator"
 	"github.com/a-h/flakegap/export/internal/source"
 	"github.com/a-h/flakegap/nixcmd"
 	"github.com/a-h/flakegap/store"
@@ -66,6 +67,9 @@ type Args struct {
 	FlakegapRef string
 	// NixVersion is the version of the Nix installer to add to the export, e.g. 2.36.0.
 	NixVersion string
+	// SBOM adds a runtime and a build time software bill of materials (SBOM) of each output to the export. The SBOMs
+	// are created with the sbomnix package of the flakegap flake at FlakegapRef.
+	SBOM bool
 	// Help shows usage and quits.
 	Help bool
 }
@@ -92,6 +96,12 @@ func (a Args) Validate() (err error) {
 	}
 	if a.ExportTools && a.NixVersion == "" {
 		errs = append(errs, fmt.Errorf("nix-version is required when export-tools is true"))
+	}
+	if a.SBOM && a.FlakegapRef == "" {
+		errs = append(errs, fmt.Errorf("flakegap-ref is required when sbom is true"))
+	}
+	if a.SBOM && !a.ExportNix {
+		errs = append(errs, fmt.Errorf("export-nix must be true when sbom is true"))
 	}
 	targetStore, err := url.Parse(a.TargetStore)
 	if err != nil {
@@ -232,11 +242,21 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 		setupFiles = []string{flakegapBinaryPath, installerPath}
 	}
 
+	// The SBOMs are written to the working directory, so a tarball export includes them.
+	var sboms []string
+	if args.SBOM {
+		sboms, err = generateSBOMs(ctx, log, args, refs, config.System, filepath.Join(nixExportPath, "sbom"))
+		if err != nil {
+			return err
+		}
+	}
+
 	err = selectedExporter.Export(ctx, exported.Contents{
 		Refs:              refs,
 		Paths:             paths,
 		FlakegapStorePath: flakegapStorePath,
 		SetupFiles:        setupFiles,
+		SBOMs:             sboms,
 	})
 	if err != nil {
 		return err
@@ -391,21 +411,65 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 // buildFlakegap builds the default package of the flakegap flake at ref for system, and copies the flakegap binary
 // to dir as flakegap-<system>.
 func buildFlakegap(log *slog.Logger, ref, system, dir string) (storePath, binaryPath string, err error) {
-	packageRef := fmt.Sprintf("%s#packages.%s.default", ref, system)
-	log.Info("Building flakegap", slog.String("ref", packageRef))
+	storePath, err = buildFlakegapPackage(log, ref, system, "default")
+	if err != nil {
+		return "", "", err
+	}
+	binaryPath = filepath.Join(dir, "flakegap-"+system)
+	if err = copyExecutable(filepath.Join(storePath, "bin", "flakegap"), binaryPath); err != nil {
+		return "", "", fmt.Errorf("failed to copy flakegap: %w", err)
+	}
+	return storePath, binaryPath, nil
+}
+
+// buildFlakegapPackage builds the package called name of the flakegap flake at ref for system, and returns its store
+// path.
+func buildFlakegapPackage(log *slog.Logger, ref, system, name string) (storePath string, err error) {
+	packageRef := fmt.Sprintf("%s#packages.%s.%s", ref, system, name)
+	log.Info("Building flakegap package", slog.String("ref", packageRef))
 	// nix build --no-link --print-out-paths github:a-h/flakegap/v0.0.111#packages.x86_64-linux.default
 	paths, err := nixcmd.BuildWithoutLink(os.Stdout, os.Stderr, packageRef)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to build flakegap: %w", err)
+		return "", fmt.Errorf("failed to build %q: %w", packageRef, err)
 	}
 	if len(paths) != 1 {
-		return "", "", fmt.Errorf("expected one output path for %q, got %d", packageRef, len(paths))
+		return "", fmt.Errorf("expected one output path for %q, got %d", packageRef, len(paths))
 	}
-	binaryPath = filepath.Join(dir, "flakegap-"+system)
-	if err = copyExecutable(filepath.Join(paths[0], "bin", "flakegap"), binaryPath); err != nil {
-		return "", "", fmt.Errorf("failed to copy flakegap: %w", err)
+	return paths[0], nil
+}
+
+// generateSBOMs writes a runtime and a build time SBOM of each of refs to dir, and returns the paths of the files.
+// sbomnix runs on the machine that runs the export, so it is built for hostSystem, which may differ from the target
+// system of the export.
+func generateSBOMs(ctx context.Context, log *slog.Logger, args Args, refs []string, hostSystem, dir string) (paths []string, err error) {
+	sbomnixPath, err := buildFlakegapPackage(log, args.FlakegapRef, hostSystem, "sbomnix")
+	if err != nil {
+		return nil, err
 	}
-	return paths[0], binaryPath, nil
+	// sbomnix reads package metadata from the flake's source and its nixpkgs input in the local store. Nix can evaluate
+	// a flake without copying it there, so the flake is archived to the local store first.
+	// nix flake archive --to auto
+	if _, err = nixcmd.FlakeArchive(os.Stdout, os.Stderr, args.Code, "auto"); err != nil {
+		return nil, fmt.Errorf("failed to copy the flake to the local store: %w", err)
+	}
+	if err = os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("failed to remove existing SBOM directory: %w", err)
+	}
+	if err = os.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create SBOM directory: %w", err)
+	}
+	g := sbomgenerator.New(log, filepath.Join(sbomnixPath, "bin", "sbomnix"), args.Code)
+	for _, ref := range refs {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		refPaths, err := g.Generate(ctx, ref, dir)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, refPaths...)
+	}
+	return paths, nil
 }
 
 func copyExecutable(src, dst string) (err error) {

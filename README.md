@@ -43,6 +43,25 @@ Use `-export-tools=false` to leave them out.
 
 To install Nix on the target machine, extract the installer and run its `install` script, e.g. `tar -xJf nix-2.36.0-x86_64-linux.tar.xz && ./nix-2.36.0-x86_64-linux/install --daemon`.
 
+#### Software bills of materials
+
+Use `-sbom` to add a software bill of materials (SBOM) of each exported output, so that the packages in the export can be reviewed, or scanned for vulnerabilities, before or after they cross the airgap.
+
+```bash
+flakegap export -sbom
+```
+
+The export creates two SBOMs of each output with [sbomnix](https://github.com/tiiuae/sbomnix):
+
+- `<output>.runtime`: the packages that the output refers to at runtime, e.g. the libraries of an application.
+- `<output>.buildtime`: the packages that are needed to build the output, e.g. compilers and their dependencies.
+
+Each SBOM is written in CycloneDX JSON (`.cdx.json`), SPDX JSON (`.spdx.json`), and CSV (`.csv`) formats, e.g. `packages.x86_64-linux.default.runtime.cdx.json`. A tarball export holds the SBOMs in the `sbom` directory. An export to a binary cache uploads them to the `sbom` directory next to the manifest, and lists them in the `sboms` field of the manifest.
+
+sbomnix is built from the `sbomnix` package of the flakegap flake at `-flakegap-ref`, for the machine that runs the export. sbomnix reads package metadata, such as licenses and CPE identifiers, from the nixpkgs source in the local Nix store, which the export copies there.
+
+The export does not scan for vulnerabilities, because the vulnerability databases and the policies for acting on findings differ between environments. To scan an SBOM, use a scanner that reads CycloneDX or SPDX, such as [Grype](https://github.com/anchore/grype), e.g. `grype sbom:packages.x86_64-linux.default.runtime.cdx.json`.
+
 Import the `nix-export.tar.gz` file into the target environment along with the Flake code.
 
 ```bash
@@ -115,13 +134,14 @@ The export:
 - Copies flakegap for the target system to the binary cache.
 - Uploads the flakegap binary next to the manifest, e.g. `https://nexus.example.com/repository/raw/flakegap-x86_64-linux`, so that it can be downloaded on a machine without Nix. See [flakegap and the Nix installer](#flakegap-and-the-nix-installer).
 - Uploads the Nix installer next to the manifest, e.g. `https://nexus.example.com/repository/raw/nix-2.36.0-x86_64-linux.tar.xz`.
+- With `-sbom`, uploads the SBOMs of each output to the `sbom` directory next to the manifest, e.g. `https://nexus.example.com/repository/raw/sbom/packages.x86_64-linux.default.runtime.cdx.json`. See [Software bills of materials](#software-bills-of-materials).
 - Uploads a manifest to `-manifest-url`:
   - With an HTTP PUT request for an `http://` or `https://` URL.
   - As an S3 object for an `s3://` URL.
 
 The manifest is uploaded last, so before it builds anything, the export writes `flakegap-write-check.txt` next to the manifest and reads it back. Missing credentials or permissions for the manifest URL fail the export at the start instead of at the end. The file is replaced by each export, and is not deleted, because the credentials may not allow deletes.
 
-A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, the public key of the signing key, and every store path in the export, which `flakegap check` uses:
+A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, the public key of the signing key, every store path in the export, which `flakegap check` uses, and, with `-sbom`, the SBOM files:
 
 ```json
 {
@@ -136,6 +156,11 @@ A store path can only be found by its hash, so the import uses the manifest to f
   "paths": [
     "/nix/store/<hash>-app",
     "/nix/store/<hash>-source",
+    "..."
+  ],
+  "sboms": [
+    "sbom/packages.x86_64-linux.default.runtime.cdx.json",
+    "sbom/packages.x86_64-linux.default.runtime.spdx.json",
     "..."
   ]
 }
@@ -529,6 +554,7 @@ process-compose up
 Exports `testproject` to the Depot server started by `services-run`, and runs the checks in `testproject/remote/remote_test.go`:
 
 - `flakegap check` finds every file of the export in the binary cache.
+- The manifest lists a runtime and a build time SBOM of each output, and each SBOM can be downloaded from next to the manifest.
 - The flakegap binary and the Nix installer can be downloaded from next to the manifest.
 - An import into an empty store fails when the signing key is not trusted.
 - An import into an empty store with `-no-check-sigs` succeeds when the signing key is not trusted.
