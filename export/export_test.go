@@ -8,6 +8,8 @@ func TestArgsValidate(t *testing.T) {
 		targetStore string
 		manifestURL string
 		exportNix   bool
+		sbom        bool
+		flakegapRef string
 		expectedErr bool
 	}{
 		{name: "a tarball export is valid", exportNix: true},
@@ -57,6 +59,9 @@ func TestArgsValidate(t *testing.T) {
 			manifestURL: "https://nexus.example.com/repository/raw/project.json",
 			expectedErr: true,
 		},
+		{name: "an export with SBOMs is valid", exportNix: true, sbom: true, flakegapRef: "github:a-h/flakegap"},
+		{name: "an export with SBOMs requires a flakegap reference", exportNix: true, sbom: true, expectedErr: true},
+		{name: "an export with SBOMs requires the Nix export", sbom: true, flakegapRef: "github:a-h/flakegap", expectedErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,6 +74,8 @@ func TestArgsValidate(t *testing.T) {
 				BuildInputs:    BuildInputsUncached,
 				TargetStore:    tt.targetStore,
 				ManifestURL:    tt.manifestURL,
+				SBOM:           tt.sbom,
+				FlakegapRef:    tt.flakegapRef,
 			}
 			err := a.Validate()
 			if tt.expectedErr && err == nil {

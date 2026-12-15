@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/a-h/flakegap/store"
 	"github.com/a-h/flakegap/narinfo"
+	"github.com/a-h/flakegap/store"
 )
 
 const maxNarinfoBytes = 1_000_000

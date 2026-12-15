@@ -120,6 +120,7 @@ func exportCmd(ctx context.Context) error {
 	cmdFlags.BoolVar(&args.ExportTools, "export-tools", true, "Add flakegap and the Nix installer for the target system to the export, so that they can be installed on the airgapped machine.")
 	cmdFlags.StringVar(&args.FlakegapRef, "flakegap-ref", getFlakegapRef(), "Flake reference of the flakegap flake to build for the target system. Defaults to the version of this flakegap binary.")
 	cmdFlags.StringVar(&args.NixVersion, "nix-version", "2.36.0", "Version of the Nix installer to download from releases.nixos.org for the target system.")
+	cmdFlags.BoolVar(&args.SBOM, "sbom", false, "Add a runtime and a build time software bill of materials (SBOM) of each output to the export, in CycloneDX JSON, SPDX JSON, and CSV formats. The SBOMs are created with sbomnix, built from the flakegap flake at -flakegap-ref. A tarball export holds them in the sbom directory, and an export to a remote store uploads them to the sbom directory next to the manifest.")
 	cmdFlags.BoolVar(&args.Help, "help", false, "Show usage and quit")
 	cmdFlags.Parse(os.Args[2:])
 	if args.ExportFileName == "" {

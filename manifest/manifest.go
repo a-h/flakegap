@@ -19,11 +19,14 @@ type Manifest struct {
 	// Paths is every store path that the export copied to the binary cache, sorted, so that a check can find files
 	// that are missing from a copy of the binary cache.
 	Paths []string `json:"paths,omitempty"`
+	// SBOMs are the paths of the software bills of materials of the outputs, relative to the manifest, or empty if the
+	// export did not create them.
+	SBOMs []string `json:"sboms,omitempty"`
 }
 
 // New creates a Manifest. flakegap and publicKey are empty if the export does not include flakegap, or is not signed.
-// paths is every store path in the export, in any order.
-func New(source string, outputs map[string][]string, flakegap, publicKey string, paths []string) Manifest {
+// paths is every store path in the export, in any order. sboms is empty if the export does not include SBOMs.
+func New(source string, outputs map[string][]string, flakegap, publicKey string, paths, sboms []string) Manifest {
 	paths = slices.Clone(paths)
 	slices.Sort(paths)
 	return Manifest{
@@ -32,6 +35,7 @@ func New(source string, outputs map[string][]string, flakegap, publicKey string,
 		Flakegap:  flakegap,
 		PublicKey: publicKey,
 		Paths:     slices.Compact(paths),
+		SBOMs:     sboms,
 	}
 }
 

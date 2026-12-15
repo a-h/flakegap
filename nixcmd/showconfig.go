@@ -15,6 +15,8 @@ type Config struct {
 	Substituters []string
 	// NetrcFile is the path to the netrc file that Nix reads HTTP credentials from.
 	NetrcFile string
+	// System is the system that Nix builds for by default, e.g. x86_64-linux.
+	System string
 }
 
 // GetConfig returns the Nix configuration.
@@ -45,6 +47,9 @@ type showConfigJSON struct {
 	NetrcFile struct {
 		Value string `json:"value"`
 	} `json:"netrc-file"`
+	System struct {
+		Value string `json:"value"`
+	} `json:"system"`
 }
 
 func parseConfig(r io.Reader) (config Config, err error) {
@@ -55,5 +60,6 @@ func parseConfig(r io.Reader) (config Config, err error) {
 	return Config{
 		Substituters: sc.Substituters.Value,
 		NetrcFile:    sc.NetrcFile.Value,
+		System:       sc.System.Value,
 	}, nil
 }

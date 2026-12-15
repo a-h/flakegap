@@ -45,12 +45,13 @@ func TestListStorePaths(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	got := New("/nix/store/bbb-source", map[string][]string{".#packages.x86_64-linux.default": {"/nix/store/ccc-app"}}, "", "", []string{"/nix/store/ccc-app", "/nix/store/aaa-lib", "/nix/store/ccc-app"})
+	got := New("/nix/store/bbb-source", map[string][]string{".#packages.x86_64-linux.default": {"/nix/store/ccc-app"}}, "", "", []string{"/nix/store/ccc-app", "/nix/store/aaa-lib", "/nix/store/ccc-app"}, []string{"sbom/packages.x86_64-linux.default.runtime.cdx.json"})
 
 	expected := Manifest{
 		Source:  "/nix/store/bbb-source",
 		Outputs: map[string][]string{".#packages.x86_64-linux.default": {"/nix/store/ccc-app"}},
 		Paths:   []string{"/nix/store/aaa-lib", "/nix/store/ccc-app"},
+		SBOMs:   []string{"sbom/packages.x86_64-linux.default.runtime.cdx.json"},
 	}
 	if diff := cmp.Diff(expected, got); diff != "" {
 		t.Error(diff)

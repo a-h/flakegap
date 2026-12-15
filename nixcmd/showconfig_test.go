@@ -14,15 +14,17 @@ func TestParseConfig(t *testing.T) {
 		expected Config
 	}{
 		{
-			name: "substituters and the netrc file are read from nix config show output",
+			name: "substituters, the netrc file, and the system are read from nix config show output",
 			input: `{
   "sandbox": {"aliases": [], "defaultValue": true, "description": "", "value": true},
   "substituters": {"aliases": ["binary-caches"], "defaultValue": ["https://cache.nixos.org/"], "description": "", "value": ["https://cache.nixos.org/", "https://cache.flakehub.com/"]},
-  "netrc-file": {"aliases": [], "defaultValue": "/etc/nix/netrc", "description": "", "value": "/etc/nix/netrc"}
+  "netrc-file": {"aliases": [], "defaultValue": "/etc/nix/netrc", "description": "", "value": "/etc/nix/netrc"},
+  "system": {"aliases": [], "defaultValue": "aarch64-darwin", "description": "", "value": "aarch64-darwin"}
 }`,
 			expected: Config{
 				Substituters: []string{"https://cache.nixos.org/", "https://cache.flakehub.com/"},
 				NetrcFile:    "/etc/nix/netrc",
+				System:       "aarch64-darwin",
 			},
 		},
 		{
