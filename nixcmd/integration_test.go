@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // nixTestVersions lists the Nix versions to test, one per supported NixOS release.
@@ -85,4 +87,74 @@ func TestPathInfoOutputCanBeParsed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSignAllPathsSignsEveryPathInABinaryCache(t *testing.T) {
+	for _, v := range nixTestVersions {
+		t.Run(v.name, func(t *testing.T) {
+			bin := getNixBinary(t, v.ref)
+			t.Setenv("PATH", filepath.Dir(bin)+":"+os.Getenv("PATH"))
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "flakegap-sign-test.txt"), []byte("flakegap sign test\n"), 0644); err != nil {
+				t.Fatalf("failed to write test file: %v", err)
+			}
+			var stdout, stderr bytes.Buffer
+			storePath, err := AddPathToStore(&stdout, &stderr, filepath.Join(dir, "flakegap-sign-test.txt"))
+			if err != nil {
+				t.Fatalf("AddPathToStore failed: %v\nstderr: %s", err, stderr.String())
+			}
+			storeDir := filepath.Join(dir, "store")
+			storeURL := "file://" + storeDir + "?compression=none"
+			if err = CopyTo(&stdout, &stderr, dir, storeURL, false, storePath); err != nil {
+				t.Fatalf("CopyTo failed: %v\nstderr: %s", err, stderr.String())
+			}
+			keyPath := filepath.Join(dir, "signing.key")
+			key, err := exec.Command("nix", "key", "generate-secret", "--key-name", "flakegap-test-1").Output()
+			if err != nil {
+				t.Fatalf("failed to generate signing key: %v", err)
+			}
+			if err = os.WriteFile(keyPath, key, 0600); err != nil {
+				t.Fatalf("failed to write signing key: %v", err)
+			}
+
+			if err = SignAllPaths(&stdout, &stderr, storeURL, keyPath); err != nil {
+				t.Fatalf("SignAllPaths failed: %v\nstderr: %s", err, stderr.String())
+			}
+
+			expected := map[string][]string{storePath: {"flakegap-test-1"}}
+			if diff := cmp.Diff(expected, readStorePathToSignatureKeyNames(t, storeDir)); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
+// readStorePathToSignatureKeyNames returns the names of the keys in the Sig lines of each narinfo file in storeDir.
+func readStorePathToSignatureKeyNames(t *testing.T, storeDir string) (storePathToKeyNames map[string][]string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(storeDir, "*.narinfo"))
+	if err != nil {
+		t.Fatalf("failed to list narinfo files: %v", err)
+	}
+	storePathToKeyNames = make(map[string][]string)
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("failed to read %q: %v", file, err)
+		}
+		var storePath string
+		var keyNames []string
+		for line := range strings.Lines(string(content)) {
+			k, v, _ := strings.Cut(strings.TrimSpace(line), ": ")
+			switch k {
+			case "StorePath":
+				storePath = v
+			case "Sig":
+				name, _, _ := strings.Cut(v, ":")
+				keyNames = append(keyNames, name)
+			}
+		}
+		storePathToKeyNames[storePath] = keyNames
+	}
+	return storePathToKeyNames
 }

@@ -11,8 +11,8 @@ import (
 	"github.com/a-h/flakegap/nixcmd"
 )
 
-// Importer imports a tarball written by an export to a file:// store. The store paths in the tarball are not
-// signed, so the import requires a trusted user.
+// Importer imports a tarball written by an export to a file:// store. The import does not check the signatures of
+// the store paths in the tarball, so it requires a trusted user.
 type Importer struct {
 	log            *slog.Logger
 	importFileName string

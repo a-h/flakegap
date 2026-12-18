@@ -68,7 +68,7 @@ Import the `nix-export.tar.gz` file into the target environment along with the F
 flakegap import
 ```
 
-The exported store paths are not signed, so the import requires a user that the Nix daemon trusts. Run the import with `sudo`, or add your user to `trusted-users` in `/etc/nix/nix.conf` and restart the Nix daemon.
+The import does not check signatures, so it requires a user that the Nix daemon trusts. Run the import with `sudo`, or add your user to `trusted-users` in `/etc/nix/nix.conf` and restart the Nix daemon.
 
 If you don't have `flakegap` on the target machine, you can use the following commands:
 
@@ -101,6 +101,28 @@ cd ./nix-export/code
 nix develop
 nix build
 ```
+
+#### Upload a tarball export to a repository
+
+Instead of importing a tarball into the Nix store of each machine, the `nix-store` directory of the tarball can be uploaded to a binary cache on the airgapped side, such as a Nexus raw hosted repository, and used as a substituter.
+
+Nix only substitutes paths that are signed by a key in `trusted-public-keys`, so sign the export with `-signing-key`. See [Export to a binary cache](#export-to-a-binary-cache) to create a key. Without a signature, Nix substitutes only the paths that are signed by another trusted key, such as paths downloaded from cache.nixos.org, and builds the rest again, including the flake's own packages.
+
+```bash
+flakegap export -signing-key signing.key
+```
+
+The export signs every path in the tarball, including paths that an earlier export left in the working directory.
+
+On the airgapped side, extract the tarball and copy its store paths to the repository:
+
+```bash
+mkdir nix-export
+tar -xzf nix-export.tar.gz --directory ./nix-export
+nix copy --netrc-file /etc/nix/netrc --all --from file://$PWD/nix-export/nix-store --to https://nexus.internal.example.com/repository/nix
+```
+
+Then configure each machine to substitute from the repository. See [Substitute paths from a binary cache](#substitute-paths-from-a-binary-cache).
 
 ### Export to a binary cache
 
@@ -178,7 +200,20 @@ machine nexus.example.com
   password example
 ```
 
+`machine` is the host name of the URL, without the scheme, port, or path. flakegap splits the file on whitespace, and does not support quoted values, so a password that contains a space does not work. Use a Nexus user token instead.
+
+Determinate Nix sets `netrc-file` to `/nix/var/determinate/netrc`, which `determinate-nixd` manages, so `/etc/nix/netrc` is not read. Run `nix config show netrc-file` to see the file in use. To use another file for one command, set it in `NIX_CONFIG`, which flakegap and Nix both read, e.g. `NIX_CONFIG='netrc-file = /etc/nix/netrc' flakegap export ...`.
+
 A Nexus raw hosted repository requires strict content type validation to be turned off, and a deployment policy that allows redeploying, because the manifest is replaced on each export. The manifest can be stored in the same raw repository as the binary cache, or in a separate one.
+
+To check the credentials and the repository before an export, upload a file with curl:
+
+```bash
+echo test > test.txt
+curl --netrc-file /etc/nix/netrc --fail -T test.txt https://nexus.example.com/repository/nix/test.txt
+```
+
+A 405 response means that the URL is not a hosted repository: check that the URL contains `/repository/<name>/`, and that the repository is a hosted repository, not a proxy or group repository. A 401 response means that the credentials were not sent or were rejected: run curl with `-v`, and check for an `Authorization` header in the request.
 
 To push to a Depot server that requires authentication, run `depot proxy` and use the proxy's local address. Depot serves the binary cache under `/nix` and raw files under `/raw/<repository>/`, e.g. `-target-store http://localhost:43407/nix -manifest-url http://localhost:43407/raw/flakegap/project.json`.
 
@@ -214,7 +249,7 @@ flakegap export \
   -signing-key signing.key
 ```
 
-On the airgapped machine, import with the same kind of URLs, e.g. `flakegap import -from 's3://nix?endpoint=s3.internal.example.com' -manifest-url 's3://raw/project.json?endpoint=s3.internal.example.com'`, and add the `s3://` URL to `extra-substituters`. Download the flakegap binary and the Nix installer from next to the manifest with an S3 client, e.g. `aws s3 cp --endpoint-url https://s3.internal.example.com s3://raw/flakegap-x86_64-linux flakegap`.
+On the airgapped machine, import with the same kind of URLs, e.g. `flakegap import -from 's3://nix?endpoint=s3.internal.example.com' -manifest-url 's3://raw/project.json?endpoint=s3.internal.example.com'`, and add the `s3://` URL to `substituters`. Download the flakegap binary and the Nix installer from next to the manifest with an S3 client, e.g. `aws s3 cp --endpoint-url https://s3.internal.example.com s3://raw/flakegap-x86_64-linux flakegap`.
 
 #### Import from a copy on disk
 
@@ -233,6 +268,29 @@ flakegap import -from file:///mnt/disk/nix -manifest-url file:///mnt/disk/raw/pr
 ```
 
 The same works for a copy of a Nexus or Depot repository. File permissions, symbolic links, and executable bits are stored inside the compressed NAR files, so a copy with a tool that does not keep them, such as Windows Explorer, does not change the imported paths. The flakegap binary next to the manifest is not in a NAR file, so run `chmod +x` on it after a copy.
+
+#### Upload a copy on disk to a repository
+
+To serve a copy on disk from a repository on the airgapped side, copy every path in it to the repository with `nix copy`. The signatures are copied with the paths, and paths that are already in the repository are skipped. `--netrc-file` sets the netrc file that holds the credentials. To copy the binary cache of the S3 example to a Nexus raw hosted repository:
+
+```bash
+nix copy --netrc-file /etc/nix/netrc --all --from file:///mnt/disk/nix --to https://nexus.internal.example.com/repository/nix
+```
+
+The manifest, the flakegap binary, the Nix installer, and the SBOMs are not store paths, so upload the files of the raw directory with curl:
+
+```bash
+cd /mnt/disk/raw
+find . -type f | sed 's|^\./||' | while read -r f; do
+  curl --netrc-file /etc/nix/netrc --fail --silent --show-error -T "$f" "https://nexus.internal.example.com/repository/raw/$f"
+done
+```
+
+Then check the repository:
+
+```bash
+flakegap check -from https://nexus.internal.example.com/repository/nix -manifest-url https://nexus.internal.example.com/repository/raw/project.json
+```
 
 #### Check an export
 
@@ -261,9 +319,11 @@ The flakegap binary and the Nix installer are not signed. Once Nix is set up, fl
 On the airgapped machine, an administrator adds the binary cache and the public key of the signing key to `/etc/nix/nix.conf`, and restarts the Nix daemon. This is required once, not for each import.
 
 ```
-extra-substituters = https://nexus.internal.example.com/repository/nix
+substituters = https://nexus.internal.example.com/repository/nix
 extra-trusted-public-keys = example-1:<public key>
 ```
+
+See [Substitute paths from a binary cache](#substitute-paths-from-a-binary-cache) for why the substituters are replaced, the configuration of Determinate Nix, and the use of `--offline`.
 
 The public key is the output of `nix key convert-secret-to-public < signing.key` on the machine that ran the export. The manifest also contains it, so it can be read on the airgapped machine with `curl --netrc-file /etc/nix/netrc https://nexus.internal.example.com/repository/raw/project.json | jq -r .publicKey`. Anyone with write access to the repository can replace the manifest and the paths, so check that the key in the manifest matches the key of the signing key before trusting it.
 
@@ -280,6 +340,35 @@ nix develop
 Nix substitutes other paths from the binary cache as they are needed, for example to rebuild the flake after a change to its source.
 
 To import paths that are not signed by a key in `trusted-public-keys`, for example from an export without `-signing-key`, set `-no-check-sigs`. As with a tarball import, only a trusted user can import paths without a trusted signature. `-no-check-sigs` only applies to the import. Builds that substitute paths from the binary cache later, for example after a change to the source, still require a signature by a key in `trusted-public-keys`.
+
+#### Substitute paths from a binary cache
+
+A machine that has a binary cache as a substituter downloads paths from it as they are needed, without an import. On the airgapped machine, an administrator replaces the substituters in `/etc/nix/nix.conf`, and restarts the Nix daemon:
+
+```
+substituters = https://nexus.internal.example.com/repository/nix
+extra-trusted-public-keys = example-1:<public key>
+```
+
+Use `substituters`, not `extra-substituters`. `extra-substituters` keeps the default substituters, such as cache.nixos.org, and Nix tries to download `nix-cache-info` from each of them on each command. On a network that drops connections instead of refusing them, each attempt waits for a timeout, and is retried. Run `nix config show substituters` to see the substituters in use.
+
+The `/etc/nix/nix.conf` file of Determinate Nix says that it will be replaced, so put settings in `/etc/nix/nix.custom.conf` instead, or pass them to the installer with `--extra-conf`, which writes them there. `/etc/nix/nix.conf` reads `nix.custom.conf`, then adds `https://install.determinate.systems/` with `extra-substituters`, so Nix also tries to reach `install.determinate.systems`. A setting in `nix.custom.conf` can't remove it.
+
+Then, use the flake as normal, without `--offline`:
+
+```bash
+cd code
+nix develop
+```
+
+`--offline` turns off every substituter, including the binary cache, so Nix can only use paths that are already in the local store.
+
+Nix also turns on offline mode when the machine has no network interface other than loopback, and prints `warning: you don't have Internet access; disabling some network-dependent features`. To use the binary cache, turn substitution back on for the command. `substitute = true` in `nix.conf` has no effect.
+
+```bash
+nix develop --option substitute true
+NIX_CONFIG='substitute = true' nix develop
+```
 
 ### Validate
 

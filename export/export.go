@@ -404,6 +404,15 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 		log.Error("failed to archive flake", slog.Any("error", err))
 		return nil, nil, fmt.Errorf("failed to archive flake: %w", err)
 	}
+
+	// nix copy only signs the paths that it adds, so paths that an earlier export left in the working directory are
+	// signed here. A remote binary cache is not signed in the same way, because it would rewrite every narinfo file.
+	if store.IsLocal && args.SigningKey != "" {
+		log.Info("Signing store paths", slog.String("target", store.URL))
+		if err = nixcmd.SignAllPaths(os.Stdout, os.Stderr, store.URL, args.SigningKey); err != nil {
+			return nil, nil, fmt.Errorf("failed to sign store paths: %w", err)
+		}
+	}
 	// End of the manually exported code.
 	return drvs, append(paths, archivePaths...), nil
 }
