@@ -58,7 +58,10 @@ func run(ctx context.Context, log *slog.Logger, architecture, platform, codeDir,
 	if err != nil {
 		return fmt.Errorf("failed to gather nix outputs: %w", err)
 	}
-	drvs := op.Derivations(architecture, platform)
+	drvs, err := op.Derivations(architecture, platform)
+	if err != nil {
+		return fmt.Errorf("failed to find nix outputs: %w", err)
+	}
 
 	log.Info("Building", slog.Any("outputs", drvs))
 	for _, ref := range drvs {

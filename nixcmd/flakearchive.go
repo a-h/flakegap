@@ -40,6 +40,10 @@ func parseFlakeArchive(r io.Reader) (paths []string, err error) {
 	if err = json.NewDecoder(r).Decode(&archive); err != nil {
 		return nil, fmt.Errorf("failed to decode nix flake archive output: %w", err)
 	}
+	// The flake's own source is always archived, so a missing path means that the output format has changed.
+	if archive.Path == "" {
+		return nil, fmt.Errorf("nix flake archive output has no path for the flake")
+	}
 	return appendFlakeArchivePaths(paths, archive), nil
 }
 

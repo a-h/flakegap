@@ -12,7 +12,7 @@ import (
 )
 
 // Importer imports a tarball written by an export to a file:// store. The import does not check the signatures of
-// the store paths in the tarball, so it requires a trusted user.
+// the store paths in the tarball, so the Nix daemon rejects it unless it runs as root, or as a user in trusted-users.
 type Importer struct {
 	log            *slog.Logger
 	importFileName string

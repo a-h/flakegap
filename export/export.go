@@ -311,7 +311,10 @@ func exportNix(ctx context.Context, log *slog.Logger, args Args, nixExportPath s
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to gather nix outputs: %w", err)
 		}
-		drvs = op.Derivations(args.Architecture, args.Platform)
+		drvs, err = op.Derivations(args.Architecture, args.Platform)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to find nix outputs: %w", err)
+		}
 	}
 
 	if ctx.Err() != nil {

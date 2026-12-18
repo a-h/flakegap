@@ -58,9 +58,8 @@ func TestFlakeShowOutputCanBeParsed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FlakeShow failed: %v\nstderr: %s", err, stderr.String())
 			}
-			drvs := op.Derivations("x86_64", "linux")
-			if len(drvs) == 0 {
-				t.Error("no x86_64-linux derivations found in flake show output")
+			if _, err = op.Derivations("x86_64", "linux"); err != nil {
+				t.Error(err)
 			}
 		})
 	}

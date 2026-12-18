@@ -68,7 +68,7 @@ Import the `nix-export.tar.gz` file into the target environment along with the F
 flakegap import
 ```
 
-The import does not check signatures, so it requires a user that the Nix daemon trusts. Run the import with `sudo`, or add your user to `trusted-users` in `/etc/nix/nix.conf` and restart the Nix daemon.
+The import doesn't check signatures, so the Nix daemon rejects it unless you run it as `root`, or as a user in `trusted-users`. Run the import with `sudo`, or add your user to `trusted-users` in `/etc/nix/nix.conf` and restart the Nix daemon.
 
 If you don't have `flakegap` on the target machine, you can use the following commands:
 
@@ -106,13 +106,15 @@ nix build
 
 Instead of importing a tarball into the Nix store of each machine, the `nix-store` directory of the tarball can be uploaded to a binary cache on the airgapped side, such as a Nexus raw hosted repository, and used as a substituter.
 
-Nix only substitutes paths that are signed by a key in `trusted-public-keys`, so sign the export with `-signing-key`. See [Export to a binary cache](#export-to-a-binary-cache) to create a key. Without a signature, Nix substitutes only the paths that are signed by another trusted key, such as paths downloaded from cache.nixos.org, and builds the rest again, including the flake's own packages.
+By default, Nix ignores a path in a binary cache that isn't signed by a key in `trusted-public-keys`, and builds it instead. Paths downloaded from cache.nixos.org keep their signatures, but the flake's own packages aren't signed, so sign the export with `-signing-key`. See [Export to a binary cache](#export-to-a-binary-cache) to create a key.
 
 ```bash
 flakegap export -signing-key signing.key
 ```
 
 The export signs every path in the tarball, including paths that an earlier export left in the working directory.
+
+Alternatively, set `require-sigs = false` in `nix.conf`. This turns off the signature check for every path that is added to the store, so anyone with write access to the repository can replace the paths that machines download.
 
 On the airgapped side, extract the tarball and copy its store paths to the repository:
 
@@ -339,7 +341,7 @@ nix develop
 
 Nix substitutes other paths from the binary cache as they are needed, for example to rebuild the flake after a change to its source.
 
-To import paths that are not signed by a key in `trusted-public-keys`, for example from an export without `-signing-key`, set `-no-check-sigs`. As with a tarball import, only a trusted user can import paths without a trusted signature. `-no-check-sigs` only applies to the import. Builds that substitute paths from the binary cache later, for example after a change to the source, still require a signature by a key in `trusted-public-keys`.
+To import paths that are not signed by a key in `trusted-public-keys`, for example from an export without `-signing-key`, set `-no-check-sigs`. As with a tarball import, only a trusted user can import paths without a trusted signature. `-no-check-sigs` only applies to the import. Builds that substitute paths from the binary cache later, for example after a change to the source, still require a signature by a key in `trusted-public-keys`, unless `require-sigs = false` is set in `nix.conf`.
 
 #### Substitute paths from a binary cache
 

@@ -22,3 +22,15 @@ func TestParseFlakeArchive(t *testing.T) {
 		t.Error(diff)
 	}
 }
+
+func TestParseFlakeArchiveWithoutFlakePathIsAnError(t *testing.T) {
+	output := `{"inputs":{"nixpkgs":{"inputs":{},"path":"/nix/store/0sg4-source"}}}`
+
+	_, err := parseFlakeArchive(strings.NewReader(output))
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if diff := cmp.Diff("nix flake archive output has no path for the flake", err.Error()); diff != "" {
+		t.Error(diff)
+	}
+}

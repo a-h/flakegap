@@ -38,17 +38,24 @@ func FlakeShow(stdout, stderr io.Writer, codeDir string) (op FlakeShowOutput, er
 
 type FlakeShowOutput map[string]any
 
-// Derivations returns the derivations for the given architecture and platform, e.g. "x86_64-linux".
-func (fso FlakeShowOutput) Derivations(architecture, platform string) (matches []string) {
+// Derivations returns the derivations for the given architecture and platform, e.g. "x86_64-linux". It returns an
+// error if there are none, because a change to the output format of nix flake show also results in none.
+func (fso FlakeShowOutput) Derivations(architecture, platform string) (matches []string, err error) {
 	architectureAndPlatform := fmt.Sprintf("%s-%s", architecture, platform)
-	// Determinate Nix uses flake schemas, and writes the outputs under an inventory key.
+	// Determinate Nix uses flake schemas, and writes the outputs under an inventory key, with a format version.
 	if inventory, ok := fso["inventory"].(map[string]any); ok {
+		if version, ok := fso["version"].(float64); !ok || version != 2 {
+			return nil, fmt.Errorf("unsupported nix flake show format version %v", fso["version"])
+		}
 		matches = findInventoryDerivations(architectureAndPlatform, inventory)
 	} else {
 		matches = findDerivation(architectureAndPlatform, []string{}, fso)
 	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("no derivations found for %s in nix flake show output, check the architecture and platform", architectureAndPlatform)
+	}
 	slices.Sort(matches)
-	return matches
+	return matches, nil
 }
 
 func findInventoryDerivations(architectureAndPlatform string, inventory map[string]any) (matches []string) {
