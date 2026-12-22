@@ -165,7 +165,7 @@ The export:
 
 The manifest is uploaded last, so before it builds anything, the export writes `flakegap-write-check.txt` next to the manifest and reads it back. Missing credentials or permissions for the manifest URL fail the export at the start instead of at the end. The file is replaced by each export, and is not deleted, because the credentials may not allow deletes.
 
-A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, the public key of the signing key, every store path in the export, which `flakegap check` uses, and, with `-sbom`, the SBOM files:
+A store path can only be found by its hash, so the import uses the manifest to find the paths of an export. The manifest lists the store path of the source code, the store paths of each flake output, the store path of flakegap, the public key of the signing key, every store path in the export, which `flakegap check` and `flakegap copy` use, the flakegap binary and the Nix installer next to the manifest, and, with `-sbom`, the SBOM files:
 
 ```json
 {
@@ -181,6 +181,10 @@ A store path can only be found by its hash, so the import uses the manifest to f
     "/nix/store/<hash>-app",
     "/nix/store/<hash>-source",
     "..."
+  ],
+  "setupFiles": [
+    "flakegap-x86_64-linux",
+    "nix-2.36.0-x86_64-linux.tar.xz"
   ],
   "sboms": [
     "sbom/packages.x86_64-linux.default.runtime.cdx.json",
@@ -271,9 +275,45 @@ flakegap import -from file:///mnt/disk/nix -manifest-url file:///mnt/disk/raw/pr
 
 The same works for a copy of a Nexus or Depot repository. File permissions, symbolic links, and executable bits are stored inside the compressed NAR files, so a copy with a tool that does not keep them, such as Windows Explorer, does not change the imported paths. The flakegap binary next to the manifest is not in a NAR file, so run `chmod +x` on it after a copy.
 
+#### Copy an export between repositories
+
+`flakegap copy`, or `flakegap cp`, copies an export from one binary cache and manifest URL to another, for example from a Depot server to a Nexus raw hosted repository, from an S3 bucket to a disk, or from a disk to a repository on the airgapped side.
+
+```bash
+flakegap copy \
+  -from http://localhost:43407/nix \
+  -from-manifest-url http://localhost:43407/raw/flakegap/project.json \
+  -to https://nexus.example.com/repository/nix \
+  -to-manifest-url https://nexus.example.com/repository/raw/project.json
+```
+
+The copy:
+
+- Downloads the manifest from `-from-manifest-url`.
+- Writes `flakegap-write-check.txt` next to `-to-manifest-url` and reads it back, so that missing credentials or permissions fail the copy before any store path is copied.
+- Copies every store path in the manifest from `-from` to `-to` with `nix copy`, without adding the paths to the local Nix store. The signatures of each path are copied with it, so the paths do not need to be signed again. Paths that are already in the destination are skipped. Nix decompresses each NAR file and compresses it again for the destination, with xz on multiple threads by default. To change the compression, set the store parameters in the `-to` URL, e.g. `?compression=zstd`.
+- Copies the flakegap binary, the Nix installer, and the SBOMs from next to the source manifest to next to the destination manifest.
+- Copies the manifest unchanged, after everything else, so that an import from the destination does not find a manifest that lists paths that are not there yet.
+
+The URLs take the same forms as `-target-store` and `-manifest-url` of the export, and `file://` URLs for a copy on disk. Credentials are read from the netrc file and the AWS credential chain, as for the export.
+
+A manifest written by an earlier version of flakegap may not list every store path, or the flakegap binary and the Nix installer. The copy then copies the source code, the outputs, and flakegap with their runtime closures, leaves out the build inputs, the flakegap binary, and the Nix installer, and logs a warning.
+
+Run `flakegap check` against the destination after a copy. See [Check an export](#check-an-export).
+
 #### Upload a copy on disk to a repository
 
-To serve a copy on disk from a repository on the airgapped side, copy every path in it to the repository with `nix copy`. The signatures are copied with the paths, and paths that are already in the repository are skipped. `--netrc-file` sets the netrc file that holds the credentials. To copy the binary cache of the S3 example to a Nexus raw hosted repository:
+To serve a copy on disk from a repository on the airgapped side, copy the export from the disk to the repository with `flakegap copy`. To copy the export of the S3 example to a Nexus raw hosted repository:
+
+```bash
+flakegap copy \
+  -from file:///mnt/disk/nix \
+  -from-manifest-url file:///mnt/disk/raw/project.json \
+  -to https://nexus.internal.example.com/repository/nix \
+  -to-manifest-url https://nexus.internal.example.com/repository/raw/project.json
+```
+
+To copy every path in the binary cache, including paths of other exports, use `nix copy`. `--netrc-file` sets the netrc file that holds the credentials.
 
 ```bash
 nix copy --netrc-file /etc/nix/netrc --all --from file:///mnt/disk/nix --to https://nexus.internal.example.com/repository/nix

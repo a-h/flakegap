@@ -14,7 +14,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Depot is the binary cache used by the test-depot task.
-    depot.url = "github:a-h/depot/0.0.93";
+    depot.url = "github:a-h/depot/0.0.96";
   };
 
   outputs =

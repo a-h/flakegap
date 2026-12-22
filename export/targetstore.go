@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/a-h/flakegap/store"
 )
 
 // targetStore is the Nix store that the export copies store paths to.
@@ -15,14 +17,15 @@ type targetStore struct {
 	IsLocal bool
 }
 
-// newTargetStore creates the target store for rawURL, or for a file:// store at localPath when rawURL is empty.
-//
-// xz is the default compression for Nix binary caches, so every Nix version and binary cache server supports it.
-// Nix compresses with a single thread by default, which takes hours for large closures, so parallel compression is
-// enabled. Parameters set in rawURL take precedence.
+// newTargetStore creates the target store for rawURL, or for a file:// store at localPath when rawURL is empty. The
+// store compresses with xz on multiple threads, unless the parameters of rawURL set the compression.
 func newTargetStore(rawURL, localPath, signingKey string) (s targetStore, err error) {
 	if rawURL == "" {
 		rawURL = (&url.URL{Scheme: "file", Path: localPath}).String()
+	}
+	rawURL, err = store.SetCompressionDefaults(rawURL)
+	if err != nil {
+		return s, err
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -30,12 +33,6 @@ func newTargetStore(rawURL, localPath, signingKey string) (s targetStore, err er
 	}
 
 	q := u.Query()
-	if !q.Has("compression") {
-		q.Set("compression", "xz")
-	}
-	if !q.Has("parallel-compression") {
-		q.Set("parallel-compression", "true")
-	}
 	if signingKey != "" {
 		absSigningKey, err := filepath.Abs(signingKey)
 		if err != nil {

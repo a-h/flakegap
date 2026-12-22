@@ -3,13 +3,11 @@ package binarycacheexporter
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/a-h/flakegap/export/internal/exported"
 	"github.com/a-h/flakegap/manifest"
@@ -57,36 +55,11 @@ func New(ctx context.Context, log *slog.Logger, codeDir, sourceDir, storeURL, ma
 	}, nil
 }
 
-// writeCheckName is the name of the file that CheckAccess writes next to the manifest.
-const writeCheckName = "flakegap-write-check.txt"
-
-const writeCheckContents = "flakegap writes this file before an export, to check that it can write the manifest.\n"
-
 // CheckAccess writes a file to the directory of the manifest URL, and reads it back, so that missing credentials or
-// permissions are found before the export, instead of when the manifest is uploaded at the end. The file is
-// replaced by each export, and is not removed, because the credentials may not allow deletes.
+// permissions are found before the export, instead of when the manifest is uploaded at the end.
 func (exporter Exporter) CheckAccess(ctx context.Context) (err error) {
 	exporter.log.Info("Checking access to the manifest URL", slog.String("url", exporter.manifestURL))
-	u, err := store.ResolveSiblingURL(exporter.manifestURL, writeCheckName)
-	if err != nil {
-		return err
-	}
-	if err = exporter.Files.Put(ctx, u, "text/plain", strings.NewReader(writeCheckContents)); err != nil {
-		return fmt.Errorf("failed to write to the directory of the manifest URL: %w", err)
-	}
-	body, err := exporter.Files.Get(ctx, u)
-	if err != nil {
-		return fmt.Errorf("failed to read from the directory of the manifest URL: %w", err)
-	}
-	defer body.Close()
-	contents, err := io.ReadAll(io.LimitReader(body, int64(len(writeCheckContents))+1))
-	if err != nil {
-		return fmt.Errorf("failed to read %q: %w", u, err)
-	}
-	if string(contents) != writeCheckContents {
-		return fmt.Errorf("the file written to %q was not read back unchanged", u)
-	}
-	return nil
+	return manifest.NewClient(exporter.Files).CheckAccess(ctx, exporter.manifestURL)
 }
 
 // Export copies the source code and flakegap to the binary cache, uploads the flakegap binary and the Nix installer
@@ -135,10 +108,12 @@ func (exporter Exporter) Export(ctx context.Context, c exported.Contents) (err e
 	if err != nil {
 		return fmt.Errorf("failed to list the store paths of the source code and flakegap: %w", err)
 	}
+	var setupFiles []string
 	for _, file := range c.SetupFiles {
 		if err = exporter.uploadFile(ctx, file, filepath.Base(file)); err != nil {
 			return err
 		}
+		setupFiles = append(setupFiles, filepath.Base(file))
 	}
 	var sboms []string
 	for _, file := range c.SBOMs {
@@ -148,7 +123,7 @@ func (exporter Exporter) Export(ctx context.Context, c exported.Contents) (err e
 		}
 		sboms = append(sboms, name)
 	}
-	m := manifest.New(sourcePath, refToOutputs, c.FlakegapStorePath, publicKey, append(slices.Clone(c.Paths), addedPaths...), sboms)
+	m := manifest.New(sourcePath, refToOutputs, c.FlakegapStorePath, publicKey, append(slices.Clone(c.Paths), addedPaths...), setupFiles, sboms)
 
 	exporter.log.Info("Uploading manifest", slog.String("url", exporter.manifestURL), slog.String("source", m.Source), slog.String("publicKey", m.PublicKey))
 	return manifest.NewClient(exporter.Files).Put(ctx, exporter.manifestURL, m)

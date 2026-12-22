@@ -96,3 +96,22 @@ func ResolveStoreFileURL(storeURL, name string) (u string, err error) {
 	}
 	return parsed.String(), nil
 }
+
+// SetCompressionDefaults returns storeURL with xz compression and parallel compression turned on, unless its
+// parameters already set them. xz is the default compression for Nix binary caches, so every Nix version and binary
+// cache server supports it. Nix compresses with a single thread by default, which takes hours for large closures.
+func SetCompressionDefaults(storeURL string) (u string, err error) {
+	parsed, err := url.Parse(storeURL)
+	if err != nil {
+		return "", fmt.Errorf("invalid store URL %q: %w", storeURL, err)
+	}
+	q := parsed.Query()
+	if !q.Has("compression") {
+		q.Set("compression", "xz")
+	}
+	if !q.Has("parallel-compression") {
+		q.Set("parallel-compression", "true")
+	}
+	parsed.RawQuery = q.Encode()
+	return parsed.String(), nil
+}

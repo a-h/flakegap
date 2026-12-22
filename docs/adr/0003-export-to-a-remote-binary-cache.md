@@ -6,6 +6,8 @@ Date: 2026-12-11
 
 Accepted
 
+Amended by [6. Copy an export between repositories](0006-copy-an-export-between-repositories.md)
+
 ## Context
 
 `flakegap export` currently writes the store paths that the airgapped machine needs to a `file://` binary cache store, and packs it with the flake's source into `nix-export.tar.gz`. On the airgapped machine, `flakegap import` or `nix copy --from file://...` imports the tarball.

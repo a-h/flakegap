@@ -9,16 +9,16 @@
         "xc": "xc"
       },
       "locked": {
-        "lastModified": 1797003270,
-        "narHash": "sha256-7IWQI2uUz1Whp4WjRvReH/PFaRUXX+Oebn+b1Y6xBFQ=",
+        "lastModified": 1797618503,
+        "narHash": "sha256-z8TMzrN63DgYk7A4V3I1Ujb1R0scsLvrXPp0YqYelOE=",
         "owner": "a-h",
         "repo": "depot",
-        "rev": "84d218c5a03dc2c6ad574e2273389aac1b3325a1",
+        "rev": "cd38a691acaeaff69f639355d2d37883dbdda500",
         "type": "github"
       },
       "original": {
         "owner": "a-h",
-        "ref": "0.0.93",
+        "ref": "0.0.96",
         "repo": "depot",
         "type": "github"
       }

@@ -5,11 +5,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/a-h/flakegap/netrc"
+	"github.com/a-h/flakegap/store/filestore"
 	"github.com/a-h/flakegap/store/httpstore"
 	"github.com/google/go-cmp/cmp"
 )
@@ -169,4 +172,33 @@ func TestGetErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCheckAccess(t *testing.T) {
+	dir := t.TempDir()
+
+	err := NewClient(filestore.New()).CheckAccess(t.Context(), "file://"+filepath.Join(dir, "raw", "project.json"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	contents, err := os.ReadFile(filepath.Join(dir, "raw", writeCheckName))
+	if err != nil {
+		t.Fatalf("failed to read the file written by the check: %v", err)
+	}
+	if diff := cmp.Diff(writeCheckContents, string(contents)); diff != "" {
+		t.Error(diff)
+	}
+}
+
+func TestCheckAccessErrors(t *testing.T) {
+	t.Run("a directory that cannot be written is an error", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "read-only")
+		if err := os.Mkdir(dir, 0555); err != nil {
+			t.Fatalf("failed to create directory: %v", err)
+		}
+		if err := NewClient(filestore.New()).CheckAccess(t.Context(), "file://"+filepath.Join(dir, "project.json")); err == nil {
+			t.Error("expected an error")
+		}
+	})
 }

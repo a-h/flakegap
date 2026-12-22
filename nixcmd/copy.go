@@ -79,3 +79,21 @@ func CopyFrom(stdout, stderr io.Writer, codeDir, sourceStore string, checkSigs b
 	cmd.Stdout = w
 	return closer(cmd.Run())
 }
+
+// CopyBetween copies paths and their runtime closures from sourceStore to targetStore, without adding them to the
+// local store. The signatures of each path are copied with it. The paths are written to standard input, because a
+// manifest can list more paths than fit in the arguments of a command. Lookups in targetStore are not cached, for
+// the same reason as in CopyTo.
+func CopyBetween(stdout, stderr io.Writer, sourceStore, targetStore string, paths []string) (err error) {
+	nixPath, err := exec.LookPath("nix")
+	if err != nil {
+		return fmt.Errorf("failed to find nix on path: %w", err)
+	}
+
+	cmd := exec.Command(nixPath, "copy", "--option", "narinfo-cache-positive-ttl", "0", "--from", sourceStore, "--to", targetStore, "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
+	w, closer := ErrorBuffer(stdout, stderr)
+	cmd.Stderr = w
+	cmd.Stdout = w
+	return closer(cmd.Run())
+}

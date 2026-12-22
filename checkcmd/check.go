@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"slices"
 
 	"github.com/a-h/flakegap/manifest"
 	"github.com/a-h/flakegap/netrc"
@@ -65,12 +64,7 @@ func Run(ctx context.Context, log *slog.Logger, args Args) (err error) {
 	if len(m.Paths) == 0 {
 		log.Warn("The manifest was written by an earlier version of flakegap, and does not list every store path, so only the source code, outputs, and flakegap are checked")
 	}
-	storePaths := append(m.ListStorePaths(), m.Paths...)
-	if m.Flakegap != "" {
-		storePaths = append(storePaths, m.Flakegap)
-	}
-	slices.Sort(storePaths)
-	storePaths = slices.Compact(storePaths)
+	storePaths := m.ListAllStorePaths()
 
 	log.Info("Checking binary cache", slog.String("from", args.From), slog.Int("paths", len(storePaths)))
 	cacheFiles, err := store.New(ctx, log, n, args.From)

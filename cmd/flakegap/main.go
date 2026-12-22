@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/a-h/flakegap/checkcmd"
+	"github.com/a-h/flakegap/copycmd"
 	"github.com/a-h/flakegap/export"
 	"github.com/a-h/flakegap/importcmd"
 	"github.com/a-h/flakegap/sloghandler"
@@ -57,6 +58,8 @@ func main() {
 		err = importCmd(ctx)
 	case "check":
 		err = checkCmd(ctx)
+	case "copy", "cp":
+		err = copyCmd(ctx)
 	case "validate":
 		err = validateCmd(ctx)
 	default:
@@ -163,6 +166,27 @@ func checkCmd(ctx context.Context) error {
 	return checkcmd.Run(ctx, log, args)
 }
 
+func copyCmd(ctx context.Context) error {
+	args := copycmd.Args{}
+	var verboseFlag bool
+	var logLevelFlag string
+	cmdFlags := flag.NewFlagSet("copy", flag.ContinueOnError)
+	cmdFlags.StringVar(&args.From, "from", "", "URL of the binary cache to copy the export from, e.g. https://depot.example.com/nix, or the URL passed to -target-store.")
+	cmdFlags.StringVar(&args.FromManifestURL, "from-manifest-url", "", "http://, https://, s3://, or file:// URL of the manifest of the export to copy.")
+	cmdFlags.StringVar(&args.To, "to", "", "Nix store URL of the binary cache to copy the export to, e.g. https://nexus.example.com/repository/nix, s3://bucket?region=eu-west-2, or file:///mnt/disk/nix. Parameters such as compression=zstd can be set in the URL. Defaults to xz compression with parallel compression enabled.")
+	cmdFlags.StringVar(&args.ToManifestURL, "to-manifest-url", "", "http://, https://, s3://, or file:// URL to upload the manifest to. The files next to the manifest, such as the flakegap binary, the Nix installer, and the SBOMs, are uploaded next to it.")
+	cmdFlags.BoolVar(&verboseFlag, "v", false, "")
+	cmdFlags.StringVar(&logLevelFlag, "log-level", "info", "")
+	cmdFlags.BoolVar(&args.Help, "help", false, "Show usage and quit")
+	cmdFlags.Parse(os.Args[2:])
+	if args.Help {
+		cmdFlags.PrintDefaults()
+		os.Exit(1)
+	}
+	log := newLogger(logLevelFlag, verboseFlag, os.Stderr)
+	return copycmd.Run(ctx, log, args)
+}
+
 func importCmd(ctx context.Context) error {
 	args := importcmd.Args{}
 	var verboseFlag bool
@@ -232,6 +256,9 @@ Usage:
 
   flakegap import -from <binary cache URL> -manifest-url <manifest URL>
     - Copies the source code and outputs of an export from a binary cache.
+
+  flakegap copy -from <binary cache URL> -from-manifest-url <manifest URL> -to <binary cache URL> -to-manifest-url <manifest URL>
+    - Copies an export from one binary cache to another, e.g. from Depot to Nexus. Also available as flakegap cp.
 
   flakegap version
     - Print the version of flakegap.`)

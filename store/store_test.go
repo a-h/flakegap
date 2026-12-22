@@ -139,3 +139,33 @@ func TestResolveSiblingURL(t *testing.T) {
 		})
 	}
 }
+
+func TestSetCompressionDefaults(t *testing.T) {
+	tests := []struct {
+		name     string
+		storeURL string
+		expected string
+	}{
+		{
+			name:     "xz and parallel compression are added to a URL without compression parameters",
+			storeURL: "https://nexus.example.com/repository/nix",
+			expected: "https://nexus.example.com/repository/nix?compression=xz&parallel-compression=true",
+		},
+		{
+			name:     "compression parameters in the URL are kept",
+			storeURL: "s3://nix?compression=zstd&parallel-compression=false&region=eu-west-2",
+			expected: "s3://nix?compression=zstd&parallel-compression=false&region=eu-west-2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := SetCompressionDefaults(tt.storeURL)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tt.expected, got); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
